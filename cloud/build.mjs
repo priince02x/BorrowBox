@@ -1,11 +1,11 @@
 // Assemble the existing app and QR library into a self-contained Worker.
-// Supply only the public platform sign-in and sign-out route paths at build time.
+
 import {readdirSync,readFileSync,writeFileSync,mkdirSync,cpSync} from 'node:fs';
 import {resolve,join,extname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 const root=fileURLToPath(new URL('../',import.meta.url));
-const [target,signIn,signOut]=process.argv.slice(2);
-if(!target||![signIn,signOut].every(s=>/^\/[a-z-]+$/.test(s)))throw Error('Provide a build directory and two relative platform identity paths.');
+const target=process.argv[2];
+if(!target)throw Error('Provide a build directory.');
 const types={'.css':'text/css','.html':'text/html','.js':'text/javascript','.ttf':'font/ttf','.png':'image/png','.svg':'image/svg+xml','.webp':'image/webp','.webmanifest':'application/manifest+json'};
 const assets={};
 function collect(dir,rel=''){
@@ -27,7 +27,7 @@ const code=[
  'function load(name){if(!cache[name]){const mod={exports:{}};qrModules[name](mod,load);cache[name]=mod.exports}return cache[name]}',
  ...parts,
  'const assets='+JSON.stringify(assets)+';',
- 'export default wrap(assets,load("./index"),'+JSON.stringify({signIn,signOut})+');\n'
+ 'export default wrap(assets,load("./index"));\n'
 ].join('\n');
 mkdirSync(resolve(target,'worker'),{recursive:true});
 cpSync(join(root,'cloud/drizzle'),resolve(target,'drizzle'),{recursive:true});

@@ -1,10 +1,9 @@
 import {campusContext,check,hash,token} from './store.mjs';
-import {accountAction,ownerIdentity} from './accounts.mjs';
+import {accountAction} from './accounts.mjs';
 import {marketplace} from './market.mjs';
 
-// wrap() takes a prepacked asset manifest, the local QR encoder and the
-// hosting provider's server-side sign-in path from the release build.
-export function wrap(assets,QRCode,identity){
+const webOrigin='https://priince02x.github.io';
+export function wrap(assets,QRCode){
  const protect={
   'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Cache-Control':'private, no-store',
   'Content-Security-Policy':"default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'",
@@ -33,16 +32,10 @@ export function wrap(assets,QRCode,identity){
   for(const chunk of chunks){out.set(chunk,offset);offset+=chunk.length}
   return out;
  }
- async function handle(req,env){
+ async function handle(req,env,remote){
   const url=new URL(req.url),path=url.pathname;
   const get=req.method==='GET';
-  if(get&&path==='/coordinator'){
-   if(!req.headers.get('oai-authenticated-user-id')){
-    return Response.redirect(new URL(identity.signIn+'?return_to='+encodeURIComponent('/coordinator'),url),302);
-   }
-   return Response.redirect(new URL(ownerIdentity(req,env)?'/#owner':'/#unauthorized',url),302);
-  }
-  if(get&&path==='/coordinator-exit')return Response.redirect(new URL(identity.signOut+'?return_to=%2F',url),302);
+  if(get&&['/coordinator','/admin','/admin/'].includes(path))return Response.redirect(new URL('/#admin',url),302);
   if(!path.startsWith('/api/')&&!path.startsWith('/photo/')){
    check(get||req.method==='HEAD','Method not allowed.',405);
    return page(req,path==='/'?'/index.html':path);
@@ -50,9 +43,9 @@ export function wrap(assets,QRCode,identity){
   const ctx=campusContext(env);
   const {one,run,prepare}=ctx;
   const market=marketplace(ctx,QRCode);
-  const raw=(req.headers.get('cookie')||'').match(/(?:^|;\s*)__Host-bb_session=([a-f0-9]{64})\b/)?.[1]||'';
+  const raw=remote?req.headers.get('x-campus-session')||'':(req.headers.get('cookie')||'').match(/(?:^|;\s*)__Host-bb_session=([a-f0-9]{64})\b/)?.[1]||'';
   if(get&&path==='/api/state'&&!raw)return json(await market.state(null));
-  const sid=await hash(raw);
+  const sid=await hash('v3:'+raw);
   const rev=await ctx.readRevision();
   const member=raw?await one('SELECT u.id,u.admin FROM sessions s JOIN users u ON s.user=u.id WHERE s.token=? AND s.expires>? AND u.suspended=0',sid,Date.now()):null;
   const uid=member?.id;
@@ -76,15 +69,19 @@ export function wrap(assets,QRCode,identity){
    check(file,'Photo unavailable.',404);
    return new Response(file.body,{headers:{...protect,'Content-Type':'image/jpeg'}});
   }
-  check(req.method==='POST'&&req.headers.get('origin')===url.origin&&req.headers.get('x-borrowbox')==='1','Invalid request origin.',403);
+  check(req.method==='POST'&&(remote||req.headers.get('origin')===url.origin)&&req.headers.get('x-borrowbox')==='1','Invalid request origin.',403);
   const op=path.slice(5),actor=req.headers.get('x-campus-user');
   check(actor===String(uid||0),'Account changed in another tab. Refresh this page.',409);
   const ip=req.headers.get('CF-Connecting-IP')||'local';
-  const auth=['login','register','reset','apply','owner'].includes(op);
-  if(auth)await ctx.rate((op==='apply'?'join:':'auth:')+ip,op==='apply'?8:30);
+  const auth=['login','adminLogin','register','setup','reset','security','contact','factorStart','factorFinish','factorOff','resubmit'].includes(op);
+  if(auth){
+   await ctx.rate((op==='register'?'join:':'auth:')+ip,op==='register'?8:30);
+   if(['setup','adminLogin'].includes(op))await ctx.rate('admin:'+ip,8);
+  }
   else if(uid)await ctx.rate('write:'+uid,120);
   if(op==='photo'){
    check(uid,'Sign in to upload.',401);
+   if(!url.searchParams.has('evidence'))check(await one("SELECT id FROM users WHERE id=? AND flagged=0 AND (verification='verified' OR admin=1)",uid),'Verify your college ID first.',403);
    const bytes=await body(req,1200000);
    check(bytes.length>=20&&bytes[0]===255&&bytes[1]===216&&bytes[2]===255&&bytes.at(-2)===255&&bytes.at(-1)===217,'Upload a JPEG photo.');
    const usage=await one('SELECT COALESCE(SUM(bytes),0) AS n FROM photos WHERE owner=?',uid);
@@ -96,13 +93,14 @@ export function wrap(assets,QRCode,identity){
    return json({url:'/photo/'+key});
   }
   let b;
-  const input=await body(req,16384);
+  const input=await body(req,[`register`,`resubmit`].includes(op)?885000:16384);
   try{b=JSON.parse(new TextDecoder().decode(input))}catch{check(false,'Invalid request.')}
   check(b&&typeof b==='object'&&!Array.isArray(b));
   if(auth){
-   const secret=await accountAction(ctx,req,env,op,b,sid);
+   const {secret,...publicData}=await accountAction(ctx,req,env,op,b,sid,uid);
    await ctx.commit();
-   return json({ok:true},200,secret?{'Set-Cookie':sessionCookie(secret)}:{});
+   if(remote&&secret)publicData.session=secret;
+   return json({ok:true,...publicData},200,secret&&!remote?{'Set-Cookie':sessionCookie(secret)}:{});
   }
   if(op==='logout'){
    if(uid){run('DELETE FROM sessions WHERE token=?',sid);await ctx.commit()}
@@ -113,11 +111,22 @@ export function wrap(assets,QRCode,identity){
   await ctx.commit();
   return json(result,result.error?400:200);
  }
- return {async fetch(req,env){
-  try{return await handle(req,env)}
+ async function respond(req,env,remote){
+  try{return await handle(req,env,remote)}
   catch(err){
    if(!err.status)console.error('Request failed',new URL(req.url).pathname.split('/')[1],err.name);
    return json({error:err.status?err.message:'Something went wrong. Please try again.'},err.status||500);
   }
+ }
+ return {async fetch(req,env){
+  const remote=req.headers.get('origin')===webOrigin;
+  const path=new URL(req.url).pathname;
+  if(!remote||!(path.startsWith('/api/')||path.startsWith('/photo/')))return respond(req,env,false);
+  const headers={'Access-Control-Allow-Origin':webOrigin,'Vary':'Origin',
+    'Access-Control-Allow-Methods':'GET, POST, OPTIONS','Access-Control-Max-Age':'600',
+    'Access-Control-Allow-Headers':'Content-Type, X-BorrowBox, X-Campus-User, X-Campus-Session'};
+  if(req.method==='OPTIONS')return new Response(null,{status:204,headers});
+  const r=await respond(req,env,true);
+  return new Response(r.body,{status:r.status,headers:{...Object.fromEntries(r.headers),...headers}});
  }};
 }

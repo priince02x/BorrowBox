@@ -1,4 +1,4 @@
-const cacheName='bb-shell-v2';
+const cacheName='bb-shell-v3';
 const shell=['/','/style.css','/app.js','/sprites.js','/icon.svg','/icon-192.png','/icon-512.png','/app.webmanifest','/media/20.webp'];
 self.addEventListener('install',e=>e.waitUntil(caches.open(cacheName).then(c=>c.addAll(shell)).then(()=>self.skipWaiting())));
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('bb-shell-')&&k!==cacheName).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));

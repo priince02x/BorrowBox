@@ -8,12 +8,14 @@ const QRCode=require('../vendor/QRCode');
 const {wrap}=require('../cloud/worker.mjs');
 const origin='https://campus.example';
 const coordinator='coordinator@school.test';
+const temporary='setup-only-test';
+const adminPwd='owner private password';
 const ownerHeaders={'oai-authenticated-user-id':'test-coordinator','oai-authenticated-user-email':coordinator};
 const photo=Buffer.from(readFileSync('tests/fixture.jpg.b64','utf8'),'base64');
 function fixture(t){
  const db=new DatabaseSync(':memory:');
  t.after(()=>db.close());
- for(const sql of readFileSync('cloud/drizzle/0000_campus.sql','utf8').split('--> statement-breakpoint'))db.exec(sql);
+ for(const migration of ['0000_campus','0001_identity'])for(const sql of readFileSync('cloud/drizzle/'+migration+'.sql','utf8').split('--> statement-breakpoint'))db.exec(sql);
  const files=new Map();
  const DB={
   prepare(sql,args=[]){
@@ -26,7 +28,7 @@ function fixture(t){
    catch(err){db.exec('ROLLBACK');throw err}
   }
  };
- const env={DB,BUCKET:{put:(id,body)=>files.set(id,{body}),get:key=>files.get(key),delete:key=>files.delete(key)},COORDINATOR_EMAIL:coordinator,CREDENTIAL_PEPPER:randomBytes(32).toString('hex')};
+ const env={DB,ADMIN_SETUP_UNTIL:Date.now()+60000,ADMIN_SETUP_HASH:require('node:crypto').createHash('sha256').update(temporary).digest('hex'),BUCKET:{put:(id,body)=>files.set(id,{body}),get:key=>files.get(key),delete:key=>files.delete(key)},COORDINATOR_EMAIL:coordinator,CREDENTIAL_PEPPER:randomBytes(32).toString('hex')};
  const worker=process.env.TEST_WORKER?require(process.env.TEST_WORKER).default:wrap({},QRCode,{signIn:'/login',signOut:'/leave'});
  const client=(extra={})=>{
   let viewer=0,cookie='';
@@ -45,15 +47,20 @@ function fixture(t){
   };
   send.raw=raw;return send;
  };
- const admin=client(ownerHeaders);
- async function init(){await admin('owner',{});return (await admin('state')).me}
+ const admin=client();
+ async function init(){await admin('setup',{temporary,email:coordinator,password:adminPwd});return (await admin('state')).me}
  async function join(name){
   const email=name+'@school.test',s=client();
-  const {code}=await admin('invite',{email});
-  await s('register',{name,email,code,password:'a unique test password'});
-  s.id=(await s('state')).me.id;return s;
+  await s('register',registration(name));
+  s.id=(await s('state')).me.id;
+  const {submitted}=await admin('admin',{op:'card',id:s.id});
+  await admin('admin',{op:'approve',id:s.id,submitted});
+  return s;
  }
- return {init,join,client,admin};
+ return {init,join,client,admin,db};
+}
+function registration(name){
+ return {name,number:'U-'+name,grad:new Date().getUTCFullYear()+3,phone:'9876543210',consent:true,branch:'Computer Science',card:'data:image/jpeg;base64,'+photo.toString('base64'),email:name+'@school.test',password:'a unique test password'};
 }
 async function listing(s,mode='rent'){
  const {url}=await s('photo',photo);
@@ -64,23 +71,33 @@ const slot=(item,mode='rent')=>{
  const start=Date.now()+120000;
  return {item,mode,start,end:start+86400000,total:mode==='rent'?190:40,offer:40};
 };
-test('Hosted guest, coordinator, moderated invites, password recovery and login',async t=>{
- const {init,admin,client}=fixture(t),guest=client();
- await guest('owner',{},403);await guest('sample',{role:'owner'},401);
- await client({...ownerHeaders,'oai-authenticated-user-email':'someone@school.test'})('owner',{},403);
+test('Direct student signup, private ID review, required phone, resubmission and recovery',async t=>{
+ const {init,admin,client,db}=fixture(t),guest=client();
+ await guest('owner',{},401);await guest('sample',{role:'owner'},401);
+ await client(ownerHeaders)('adminLogin',{email:coordinator,password:'fake password'},401);
  assert.equal((await init()).admin,1);
- const email='visitor@school.test',member={email,password:'student test password',name:'Member'};
- await guest('apply',{email});
- assert.equal((await admin('state')).applications[0].email,email);
- await guest('register',{...member,code:'bad'},403);
- const {code}=await admin('invite',{email});
- await guest('register',{...member,code,admin:true});
- const checked=await guest('state');
- assert.equal(checked.me.admin,0);assert.equal(checked.applications.length,0);
- assert.equal((await admin('state')).applications.length,0);
- await guest('invite',{email},403);
+ await guest('setup',{temporary,email:coordinator,password:adminPwd},409);
+ const member=registration('visitor'),{email}=member;
+ await guest('register',{...member,phone:''},400);
+ await guest('register',{...member,card:''},400);
+ const {backup}=await guest('register',{...member,admin:true});
+ const checked=await guest('state'),id=checked.me.id;
+ assert.equal(checked.me.admin,0);assert.equal(checked.me.verification,'pending');
+ assert.equal(checked.pending.length,0);
+ await guest('admin',{op:'card',id},403);
+ await guest('need',{title:'books'},403);
+ const doc=await admin('admin',{op:'card',id});
+ assert.equal(doc.card,member.card);
+ await admin('admin',{op:'reject',id,submitted:doc.submitted,note:'Image too dark'});
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM student_cards').get().n,0);
+ await guest('resubmit',member);
+ const {submitted}=await admin('admin',{op:'card',id});
+ await admin('admin',{op:'approve',id,submitted});
+ assert.equal((await guest('state')).me.verification,'verified');
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM student_cards').get().n,0);
  const {code:reset}=await admin('recover',{email});
- const second=client();await second('reset',{...member,code:reset,password:'changed campus password'});
+ const second=client();await second('reset',{email,code:reset,password:'changed campus password'});
+ await client()('reset',{email,code:backup,password:'cannot reuse it'},403);
  assert.equal((await guest('state')).me,null);
  await guest('login',member,401);
  await guest('login',{email,password:'changed campus password'});
@@ -131,4 +148,67 @@ test('Hosted chat, kit rollback, replacement, resale and support',async t=>{
  const issue=await s('case',{booking:id,body:'Case to review'});
  await admin('admin',{op:'resolve',id:issue.id,reply:'Issue checked.'});
  assert.equal((await s('state')).cases[0].status,'closed');
+});
+
+test('Admin setup is single-use, contacts and password rotate, second factor and backup restrict access',async t=>{
+ const {admin,client}=fixture(t);
+ const first={email:coordinator,temporary,password:adminPwd};
+ await client()('setup',{...first,temporary:'not the key'},403);
+ const {backup}=await admin('setup',first);
+ const me=(await admin('state')).me;
+ assert.equal(me.admin,1);
+ const next=client(),current='Different private value';
+ await next('login',first,401);
+ await next('adminLogin',first);await next('state');
+ await admin('contact',{current:adminPwd,email:'changed@example.test'});
+ assert.equal((await next('state')).me,null);
+ const {backup:second}=await admin('security',{current:adminPwd,password:current});
+ const {key}=await admin('factorStart',{current});
+ const {factor}=require('../cloud/accounts.mjs');
+ assert.equal(await factor('GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ',1),'287082');
+ const step=Math.floor(Date.now()/30000);
+ await admin('factorFinish',{current,key,otp:await factor(key,step)});
+ assert.equal((await admin('state')).me.mfa,1);
+ const details={email:'changed@example.test',password:current};
+ await next('adminLogin',details,403);
+ await next('adminLogin',{...details,otp:await factor(key,step+1)});
+ await client()('reset',{...details,code:backup},403);
+ await client()('reset',{...details,code:second});
+ assert.equal((await admin('state')).me,null);
+ await client()('reset',{...details,code:second},403);
+});
+test('Review flags are admin decisions and distinct reports do not automatically penalize students',async t=>{
+ const {init,join,admin,client}=fixture(t);await init();
+ const a=await join('Review'),b=await join('Second'),owner=await join('Campus');
+ const i=await listing(owner);
+ const r={id:owner.id,reason:'Misleading condition',details:'Part was missing'};
+ await a('report',r);await a('report',r,409);await b('report',r);
+ assert.equal((await admin('state')).reports.length,2);
+ const state=await a('state');
+ assert.equal(state.reports.length,0);
+ const person=state.members.find(m=>m.id===owner.id);
+ assert.equal(person.flagged,0);assert.equal(person.phone,undefined);
+ await a('admin',{op:'flag',id:owner.id,note:'Cannot moderate'},403);
+ const pending=client();await pending('register',registration('Other'));
+ await pending('state');await pending('save',{id:i.id,on:true});
+ await pending('request',slot(i.id),403);
+ await admin('admin',{op:'flag',id:owner.id,note:'Violation confirmed'});
+ assert.equal((await owner('state')).me.flagged,1);
+ await owner('need',{title:'example'},403);
+ await admin('admin',{op:'clear',id:owner.id,note:'Appeal approved'});
+ assert.equal((await owner('state')).me.flagged,0);
+});
+test('Pages origin is exact, rejects other origins, excludes cookies and binds the correct account',async t=>{
+ const {client}=fixture(t);
+ const pages='https://priince02x.github.io';
+ const a=client({origin:pages});
+ const r=await a.raw('/api/register',registration('Member'));
+ assert.equal(r.status,200);assert.equal(r.headers.get('access-control-allow-origin'),pages);
+ assert.equal(r.headers.has('set-cookie'),false);
+ const {session}=await r.json();assert.ok(session);
+ const active=client({origin:pages,'x-campus-session':session});
+ assert.equal((await active('state')).me.name,'Member');
+ assert.equal((await client({origin:'https://other.test','x-campus-session':session})('state')).me,null);
+ await active('logout',{});
+ assert.equal((await active('state')).me,null);
 });

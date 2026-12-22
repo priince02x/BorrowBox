@@ -24,7 +24,7 @@ function num(value,min=1,max=Number.MAX_SAFE_INTEGER){
 }
 function cleanEmail(value){
  const email=str(value,5,180).toLowerCase();
- check(/^[^\s@]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(email),'Enter a college email.');
+ check(/^[^\s@]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(email),'Enter a valid email.');
  return email;
 }
 function campusContext(env){
@@ -64,21 +64,13 @@ function campusContext(env){
    throw e;
   }
  }
- async function issue(address,purpose='invite'){
+ async function issue(address){
   const email=cleanEmail(address);
-  check(email!==env.COORDINATOR_EMAIL.toLowerCase(),'Use the coordinator sign-in for this address.');
   const code=token().slice(0,20),now=Date.now();
   const user=await one('SELECT id,suspended,admin FROM users WHERE email=?',email);
-  if(purpose==='reset'){
-   check(user&&!user.suspended&&!user.admin,'No eligible student found.');
-   run('DELETE FROM recovery WHERE user=? OR expires<=?',user.id,now);
-   run('INSERT INTO recovery VALUES (?,?,?)',await hash(code),user.id,now+900000);
-  }else{
-   check(!user,'This member already has an account.');
-   run('DELETE FROM invites WHERE email=? OR expires<=?',email,now);
-   run('INSERT INTO invites VALUES (?,?,0,?)',await hash(code),email,now+86400000);
-   run('DELETE FROM applications WHERE email=?',email);
-  }
+  check(user&&!user.suspended&&!user.admin,'No eligible student found.');
+  run('DELETE FROM recovery WHERE user=? OR expires<=?',user.id,now);
+  run('INSERT INTO recovery VALUES (?,?,?)',await hash(code),user.id,now+900000);
   return {code};
  }
  async function rate(identity,max){
@@ -89,6 +81,6 @@ function campusContext(env){
  }
  return {prepare,one,all,batch,run,readRevision,commit,issue,rate,str,num,cleanEmail,check,hash,token,randomInt,
   sidForCode:(o,code)=>[env.CREDENTIAL_PEPPER,o.id,o.status,code].join('|'),
-  campus:env.CAMPUS_NAME||'Campus Exchange'};
+  campus:env.CAMPUS_NAME||'Techno Main Salt Lake'};
 }
 export {campusContext,check,str,cleanEmail,token,hash,utf8,hex};

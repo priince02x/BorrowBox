@@ -46,18 +46,61 @@ function close(){
  modal.close();modal.innerHTML='';
 }
 function openModal(title,content){
- close();modal.innerHTML=`<div class="heading"><h2>${title}</h2>${ico('close','Close dialog','X')}</div>${content}`;
+ close();modal.innerHTML=markup(`<div class="heading"><h2>${title}</h2>${ico('close','Close dialog','X')}</div>${content}`);
  modal.showModal();
 }
 modal.addEventListener('cancel',close);
 modal.addEventListener('click',e=>{if(e.target===modal&&e.clientX<modal.getBoundingClientRect().left)close()});
+const remote=$('meta[name=campus-api]')?.content||'';
+let session='',sample=null;
+const photoCache=new Map();
+function forgetPhotos(){
+ for(const v of photoCache.values())URL.revokeObjectURL(v);
+ photoCache.clear();
+}
+function markup(html){
+ if(!remote)return html;
+ return html.replaceAll('src="/media/','src="./public/media/').replaceAll('src="/photo/','data-photo="/photo/');
+}
+async function loadPhoto(el){
+ const key=el.dataset.photo,auth=session;
+ if(!key||!/^\/photo\/[a-f0-9]{64}$/.test(key)||!auth)return;
+ try{
+  if(!photoCache.has(key)){
+   const res=await fetch(remote+key,{headers:{'X-Campus-Session':auth},credentials:'omit'});
+   if(!res.ok)throw Error();
+   const file=await res.blob();
+   if(auth!==session)return;
+   if(!photoCache.has(key))photoCache.set(key,URL.createObjectURL(file));
+  }
+  if(el.dataset.photo===key)el.src=photoCache.get(key);
+ }catch{el.alt='Image unavailable'}
+}
 async function call(method,data,blob=false){
+ if(method==='login'&&data.email.trim()==='User'&&data.password==='admin'){
+  const sandbox=await import('./sample.js');
+  sample=sandbox.createSample();
+  return {};
+ }
+ if(sample){
+  if(method==='logout'){sample=null;return {}}
+  return sample(method,data);
+ }
  const opts=data===undefined?{}:{method:'POST',headers:{'X-BorrowBox':'1','X-Campus-User':String(me?.id||0),'Content-Type':blob?'image/jpeg':'application/json'},body:blob?data:JSON.stringify(data)};
- const res=await fetch('/api/'+method,opts);
+ if(remote){
+  opts.credentials='omit';
+  if(session)opts.headers={...opts.headers,'X-Campus-Session':session};
+ }
+ if(remote&&!session&&method==='state')return {hosted:true,me:null,items:[],members:[],orders:[],notices:[],messages:[],saved:[],campus:'Techno Main Salt Lake'};
+ const res=await fetch(remote+'/api/'+method,opts);
  const result=await res.json();
  if(!res.ok){
   if((res.status===401&&me)||result.error?.startsWith('Account changed'))location.reload();
   throw new Error(result.error||'Please retry.');
+ }
+ if(remote&&result.session){session=result.session;delete result.session}
+ if(method==='logout'||method==='delete'||method.startsWith('state')&&!result.unchanged&&!result.me){
+  session='';forgetPhotos();
  }
  return result;
 }
@@ -118,8 +161,8 @@ function welcome(){
  return `<section class="hero"><div><span class="verified">${I('ShieldCheck')} Campus marketplace</span><h1>Why buy it<br><em>for one day?</em></h1><p>Rent, borrow or buy second-hand from students on your campus.</p>${search('',true)}</div>
  ${camera?`<a href="#item/${camera.id}" class="glass-feature">${thumb(camera)}<div><strong>${esc(camera.title)}</strong><small>${rupee(camera.price)} / day</small></div>${I('ArrowUpRight',23)}</a>`:''}</section>
  ${d.hosted?publicCategories():live().length?section('Around campus',grid(live().slice(0,5),'five'),seeAll()):
- section('Join your campus',`<div class="twocol">${panel('<h2>'+esc(d.campus)+'</h2><p>Use your personal campus invite to see listings and meet other members.</p>'+A('join','Get started','ArrowRight','button primary'))}${panel('<h2>Already a member?</h2><p>Sign in to see your requests, saved items and handovers.</p>'+A('signin','Sign in','UserRound'))}</div>`)}
- ${d.demo?hint('Sample campus · Try different student accounts from the sign-in screen. No real payments.','Info'):''}`;
+ section('Join your campus',`<div class="twocol">${panel('<h2>'+esc(d.campus)+'</h2><p>Join with your student ID to see listings and meet other members.</p>'+A('join','Get started','ArrowRight','button primary'))}${panel('<h2>Already a member?</h2><p>Sign in to see your requests, saved items and handovers.</p>'+A('signin','Sign in','UserRound'))}</div>`)}
+ ${d.demo?hint('Local practice campus.','Info'):''}`;
 }
 function home(){
  const pending=d.orders.filter(o=>['approved','active','pending','counter'].includes(o.status)).slice(0,2);
@@ -131,38 +174,98 @@ function home(){
 }
 
 
+
+const passField=(name='password',title='Password',newPass=false,min=10)=>field(name,title,'password','',`required maxlength="128" minlength="${min}" autocomplete="${newPass?'new-password':'current-password'}" placeholder="At least ${min} characters"`);
+const mail=(value='')=>field('email','Email address','email',value,'required autocomplete="email" maxlength="180" placeholder="Personal or college email"');
+const phone=(value='')=>field('phone','Mobile number (+91)','tel',value,'required autocomplete="tel" inputmode="tel" maxlength="20" placeholder="10-digit mobile number"');
+const otp=(optional=false)=>field('otp','Authenticator code'+(optional?' (if enabled)':''),'text','',(optional?'':'required ')+'inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="6 digits"');
+const newPass=(min=10)=>passField('password','New password',true,min)+passField('confirm','Confirm password',true,min);
+const badgeFor=m=>{
+ if(!m||m.admin)return m?.admin?badge('Admin'):'';
+ const [tone,label]=m.flagged?['red','Trading restricted']:m.verification==='verified'?['green','ID verified']:['yellow',m.verification==='rejected'?'Update ID':'ID pending'];
+ return '<span class="trust '+tone+'">'+I('BadgeCheck',17)+label+'</span>';
+};
+const trading=()=>me&&(me.admin||!d.hosted||(!me.flagged&&me.verification==='verified'));
+function tradingNote(){
+ if(trading())return '';
+ const msg=me.flagged?'Trading paused. '+esc(me.flag_note):me.verification==='rejected'?'Upload a clearer ID. '+esc(me.review_note):'You can browse and save items while the admin reviews your ID.';
+ return '<div class="notice">'+badgeFor(me)+'<span class="grow">'+msg+'</span>'+A(me.flagged?'help':'account',me.flagged?'Appeal':'View status','','link')+'</div>';
+}
 function recovery(){
- return '<div class="narrow">'+panel('<h1>Reset password</h1>'+hint('Ask your campus coordinator to send a recovery code to your college email. It expires in 15 minutes.')+
- form('reset',field('email','College email','email')+field('code','Recovery code')+field('password','New password','password','','required minlength="10" maxlength="128" autocomplete="new-password"')+submit('Reset and sign in'))+A('signin','Back to sign in','ArrowLeft','link'))+'</div>';
+ return '<div class="narrow">'+panel('<h1>Recover your account</h1><p>Use the recovery key you saved when you joined. Students can also ask the campus admin for a 15-minute reset code after an identity check.</p>'+
+ form('reset',mail()+field('code','Recovery key or reset code','password','','required maxlength="64" autocomplete="off"')+newPass(12)+hint('This signs out every device, resets two-step login and replaces your old recovery key.')+submit('Reset password','LockKeyhole'))+A('signin','Back to login','','link'))+'</div>';
 }
-function apply(){
- return '<div class="narrow">'+panel('<h1>Request an invite</h1><p>Enter your college email. Your campus coordinator reviews requests and sends an invitation directly to that address.</p>'+
- form('apply',field('email','College email','email','','required autocomplete="email" maxlength="180"')+submit('Request invite','Send'))+A('join','I already have a code','','link'))+'</div>';
+function schoolFields(m={}){
+ const year=new Date().getFullYear();
+ return field('name','Full name on ID','text',m.name,'required minlength="2" maxlength="65" autocomplete="name"')+
+ field('campus','College','text',d.campus,'readonly')+
+ field('branch','Department or branch','text',m.branch,'required minlength="2" maxlength="55" placeholder="e.g. Computer Science"')+
+ '<div class="twocol">'+field('grad','Graduation year','number',m.grad,`required min="${year}" max="${year+8}" placeholder="2029"`)+field('number','Student ID number','text','','required minlength="3" maxlength="48"')+'</div>';
 }
-function owner(){
- return '<div class="narrow">'+panel('<h1>Coordinator access</h1><p>Review membership requests, manage listings and respond to support cases.</p>'+B('owner','Open dashboard','ShieldCheck','button primary')+A('signin','Back to student login','','link'))+'</div>';
+function cardFields(){
+ return uploader('Upload the front of your college ID').replace('type="file"','type="file" required')+
+ '<p class="fine">Keep your name, college, student number and validity clear. Cover any home address or unrelated details. Only the admin can view the photo. It is removed from the review database after a decision.</p>'+
+ check('consent','This is my own college ID. I agree to the admin reviewing it for campus access.',false,'required');
 }
-function unauthorized(){
- return '<div class="narrow">'+panel('<h1>Owner access required</h1><p>Use the account that owns this campus, or sign in as a student.</p><a class="button" href="/coordinator-exit">Switch account</a>'+A('signin','Student login','','link'))+'</div>';
+function joinForm(){
+ return form('register',
+ '<div class="stages"><span>Account</span><span>College</span><span>Student ID</span></div>'+
+ '<section class="stage stack">'+mail()+phone()+passField('password','Password',true)+passField('confirm','Confirm password',true)+B('step:1','Continue','','button primary')+'</section>'+
+ '<section class="stage stack" hidden>'+schoolFields()+B('step:2','Continue','','button primary')+B('step:0','Back')+'</section>'+
+ '<section class="stage stack" hidden>'+cardFields()+submit('Create account','Check')+B('step:1','Back')+'</section>','stack onboarding');
 }
-function auth(join){
- const heading=join?'Join BorrowBox':'Welcome back';
- return `<div class="auth"><div class="auth-art"><h2>One campus,<br><em>more to share.</em></h2></div><div class="auth-form">
- <h1>${heading}</h1><p>${esc(d.campus)} · ${d.demo?'Private practice space':'Invite-only exchange'}</p>
- ${d.hosted&&join?A('apply','Need a code? Request an invite','Mail','link request-invite'):''}
- ${d.hosted&&!join&&redirect?hint('Sign in to view campus listings and continue.','LockKeyhole'):''}
- ${form(join?'register':'login',
- (join?field('name','Display name','text','','required minlength="2" maxlength="45"'):'')+
- field('email','College email','email','','required autocomplete="email"')+
- field('password','Password','password','',`required minlength="10" maxlength="128" placeholder="At least 10 characters" autocomplete="${join?'new-password':'current-password'}"`)+
- (join&&!d.demo?field('code','Campus invite code','text','','required placeholder="From your coordinator"'):'')+
- submit(join?'Create account':'Sign in'))}
- ${A(join?'signin':'join',join?'Already a member? Sign in':'New to BorrowBox? Create account','','link')}
- ${!join&&!d.demo?A('recovery','Forgot password?','','link'):''}
- ${d.hosted&&!join?'<a href="/coordinator" class="link coordinator">Coordinator sign-in</a>':''}
- ${d.demo?`<div class="samples"><strong>Try the sample campus</strong><p>Use a second browser profile to test both sides.</p><div class="inline">${B('sample:student','Student')+B('sample:owner','Owner')+B('sample:moderator','Admin')}</div></div>`:''}
+function step(to){
+ const stages=$$('.stage');
+ if(to>0&&!Array.from(stages[to-1].querySelectorAll('input')).every(el=>el.reportValidity()))return;
+ if(to===1){
+  const f=$('[data-form=register]').elements;
+  if(f.password.value!==f.confirm.value)throw Error('Passwords do not match.');
+ }
+ stages.forEach((el,i)=>el.hidden=i!==to);
+ $('.onboarding').dataset.step=String(to);
+ $('.auth-form h1').scrollIntoView({block:'nearest'});
+}
+function auth(join=false,admin=false,setup=false){
+ const title=setup?'Set up admin access':admin?'Admin login':join?'Join BorrowBox':'Welcome back';
+ const formBody=join?joinForm():setup?form('setup',mail()+passField('temporary','Temporary password')+newPass(12)+submit('Activate admin account','ShieldCheck')):
+ form(admin?'adminLogin':'login',(admin?mail():field('email','Email or username','text','','required autocomplete="username" maxlength="180" placeholder="Your email or username"'))+
+ (admin?passField()+otp(true):field('password','Password','password','','required autocomplete="current-password" maxlength="128"'))+submit(admin?'Open dashboard':'Sign in','LockKeyhole'));
+ return `<div class="auth"><div class="auth-art"><h2>${admin?'Campus admin<br><em>BorrowBox</em>':'One campus,<br><em>more to share.</em>'}</h2></div><div class="auth-form">
+ <h1>${title}</h1><p>${esc(d.campus)}</p>
+ ${!admin&&!join&&redirect?hint('Sign in to view your campus marketplace.','LockKeyhole'):''}
+ ${formBody}
+ ${join?A('signin','Already a member? Sign in','','link'):setup?A('admin','Back to admin login','','link'):A('recovery','Forgot password?','','link')+
+ (admin?A('setup','First time? Set up admin access','','link')+A('signin','Student login','','link'):A('join','New to BorrowBox? Create account','','link')+A('admin','Admin login','','link subtle'))}
  </div></div>`;
 }
+function securityPanel(){
+ if(d.sample||!d.hosted)return '';
+ return panel('<h2>Sign-in & recovery</h2>'+
+ B('editContact','Update contact details','Mail')+B('editPassword','Change password','LockKeyhole')+B('backup','Replace recovery key','ShieldCheck')+
+ (me.admin?B(me.mfa?'factorOff':'factorStart',me.mfa?'Turn off two-step login':'Set up two-step login','Shield'):''));
+}
+function credentialDialog(op){
+ const current=passField('current','Current password');
+ const proof=current+(me.mfa?otp():'');
+ const forms={
+ editContact:['Update contact details','contact',mail(me.email)+(me.admin?'':phone(me.phone))+proof],
+ editPassword:['Change password','security',proof+newPass(me.admin?12:10)],
+ backup:['Replace recovery key','security',hint('The old key will stop working. Keep the new key somewhere private.')+proof],
+ factorStart:['Set up two-step login','factorStart',hint('Use a time-based authenticator app. Keep your recovery key safe before you continue.')+current],
+ factorOff:['Turn off two-step login','factorOff',proof]
+ };
+ const [title,method,body]=forms[op];
+ openModal(title,form(method,body+submit(op==='factorStart'?'Get setup key':'Confirm','Check')));
+}
+function showBackup(key){
+ openModal('Save your recovery key','<div class="stack"><p>Save this one-time key in a password manager. You can use it to recover your account if you lose your password or authenticator. It will only be shown once.</p><code class="private-key">'+esc(key)+'</code>'+B('close','I saved my key','Check','button primary')+'</div>');
+}
+function identityPanel(){
+ if(!d.hosted||me.admin||d.sample)return '';
+ return panel('<h2>College verification</h2>'+badgeFor(me)+money('College',esc(d.campus))+money('Department',esc(me.branch))+money('Graduation',esc(me.grad))+
+ (me.flagged?hint(esc(me.flag_note))+A('help','Appeal restriction','LifeBuoy'):me.verification!=='verified'?(me.review_note?hint(esc(me.review_note)):'')+B('resubmit','Update ID details','ImagePlus'):''));
+}
+
 function explore(saved){
  const mode=args[0]||'all',q=args[1]||'',cat=args[2]||'',condition=args[3]||'',sort=args[4]||'recent';
  let items=live().filter(i=>(!saved||d.saved.includes(i.id))&&(!cat||cat===i.category)&&(!condition||condition===i.condition)&&
@@ -188,7 +291,7 @@ function itemInfo(i){
  return `<div class="gallery"><img id="large" alt="${esc(i.title)}" src="${esc(i.photos[0])}"><div class="inline">
  ${i.photos.length>1?i.photos.map((p,n)=>B('view:'+n,`<img src="${esc(p)}" alt="Photo ${n+1}">`,'','miniature')).join(''):''}</div>
  <h2>Condition & accessories</h2><p class="pre">${esc(i.description)}</p>
- ${row(avatar(owner),esc(owner.name),owner.completed+' completed exchanges',I('ChevronRight'),'profile/'+i.owner)}
+ ${row(avatar(owner),esc(owner.name)+' '+badgeFor(owner),owner.completed+' completed exchanges',I('ChevronRight'),'profile/'+i.owner)}
  </div>`;
 }
 function detail(){
@@ -200,7 +303,7 @@ function detail(){
  ${i.buy?`<div class="segments">${A('item/'+i.id,'Rent','','tab '+(!sale?'on':''))}${A('item/'+i.id+'/sell','Buy for '+rupee(i.buy),'','tab '+(sale?'on':''))}</div>`:''}
  <div class="heading"><h2 class="rate">${sale?rupee(p):price(i)}</h2>${!sale&&i.mode==='rent'?A('compare/'+i.id,'Compare costs','Scale','link'):''}</div>`;
  let controls;
- if(own)controls=manage(i);
+ if(me&&!trading())controls=tradingNote();else if(own)controls=manage(i);
  else if(i.status!=='live')controls=hint('This listing is currently '+esc(i.status)+'.');
  else controls=form('request',
  (sale?field('offer','Your offer (₹)','number',p,`required min="1" max="${p}"`)+field('start','Meet the seller','datetime-local',local(soon())):
@@ -248,7 +351,7 @@ function listingMode(){
   $(sel).hidden=hidden;$(sel).querySelectorAll('input').forEach(n=>n.disabled=hidden);
  }
 }
-async function upload(file,evidence=false){
+async function upload(file,evidence=false,identity=false){
  if(!file?.size)return '';
  if(!['image/jpeg','image/png','image/webp'].includes(file.type))throw Error('Select a JPEG, PNG or WebP image.');
  if(file.size>12000000)throw Error('Choose an image smaller than 12 MB.');
@@ -256,6 +359,13 @@ async function upload(file,evidence=false){
  const canvas=document.createElement('canvas'),scale=Math.min(1,1350/Math.max(bitmap.width,bitmap.height));
  canvas.width=bitmap.width*scale;canvas.height=bitmap.height*scale;
  canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height);bitmap.close();
+ if(identity){
+  for(const q of [.84,.72,.6,.5]){
+   const jpeg=canvas.toDataURL('image/jpeg',q);
+   if(jpeg.length<=850000)return jpeg;
+  }
+  throw Error('Try a closer crop of your card.');
+ }
  const blob=await new Promise(res=>canvas.toBlob(res,'image/jpeg',.82));
  if(!blob)throw Error('Image could not be processed.');
  return (await call('photo'+(evidence?'?evidence=1':''),blob,true)).url;
@@ -328,7 +438,7 @@ function booking(){
    B((own?'confirm:':'code:')+o.id,own?'Enter or scan code':active?'Show return code':'Show pickup code','QrCode','button primary')+controls;
  }
  if(active||done)controls+=B('case:'+o.id,'Report an issue','Flag');
- if(o.status==='disputed')controls=hint('A support case is open. Handovers are paused until a coordinator responds.','Flag');
+ if(o.status==='disputed')controls=hint('A support case is open. Handovers are paused until an admin responds.','Flag');
  if(o.resolution)controls+=hint('Coordinator · '+esc(o.resolution));
  if(done){
   controls+=B('print','Print receipt','Printer');
@@ -391,8 +501,8 @@ function profile(){
  const u=user(args[0]);if(!u.id)return missing();
  const reviews=d.reviews.filter(r=>r.target===u.id);
  return header('Member profile',esc(d.campus))+
- split(panel(row(avatar(u),esc(u.name),u.admin?'Campus coordinator':d.demo?'Sample campus':'Invited member',u.id===me.id?A('account','Edit','Pencil'):'')+
- '<p>'+esc(u.about)+'</p>'+money('Completed exchanges',u.completed)+money('On-time returns',u.returns?u.ontime+' / '+u.returns:'No returns yet')+
+ split(panel(row(avatar(u),esc(u.name),u.admin?'Campus admin':esc(u.branch||d.campus)+(u.grad?' · '+esc(u.grad):''),u.id===me.id?A('account','Edit','Pencil'):(!u.admin&&trading()&&!d.sample?B('reportMember:'+u.id,'Report','Flag'):''))+
+ badgeFor(u)+'<p>'+esc(u.about)+'</p>'+money('Completed exchanges',u.completed)+money('On-time returns',u.returns?u.ontime+' / '+u.returns:'No returns yet')+
  money('Rating',reviews.length?(reviews.reduce((n,r)=>n+r.rating,0)/reviews.length).toFixed(1)+' / 5':'No ratings yet')+
  hint('Only participants can rate an exchange after handover.','BadgeCheck'))+
  section('Active listings',grid(live().filter(i=>i.owner===u.id),'two')),
@@ -400,9 +510,9 @@ function profile(){
 }
 function account(){
  return header('Your account',esc(d.campus),A('profile/'+me.id,'Public profile','UserRound'))+
- split(panel(form('profile',row(avatar(me),esc(me.name),esc(me.email))+field('name','Display name','text',me.name,'required minlength="2" maxlength="45"')+area('about','About me',me.about,'maxlength="200"')+check('alerts','Show in-app alerts',me.alerts)+submit('Save changes','Check')))+
- panel('<h2>Privacy & access</h2>'+hint('Your email is private. Do not share your address or ID in listings.','ShieldCheck')+
- money('Signed-in devices',me.sessions||d.sessions.length)+B('revoke','Sign out other devices','Monitor')+(!me.admin?B('delete','Delete account','Trash2','button danger'):'')),
+ split(identityPanel()+panel(form('profile',row(avatar(me),esc(me.name),esc(me.email))+(me.admin?field('name','Display name','text',me.name,'required minlength="2" maxlength="45"'):'')+area('about','About me',me.about,'maxlength="200"')+check('alerts','Show in-app alerts',me.alerts)+submit('Save changes','Check')))+
+ securityPanel()+panel('<h2>Privacy & access</h2>'+hint('Your email is private. Do not share your address or ID in listings.','ShieldCheck')+
+ money('Signed-in devices',me.sessions||d.sessions.length)+(d.sample?'':B('revoke','Sign out other devices','Monitor'))+(!me.admin&&!d.sample?B('delete','Delete account','Trash2','button danger'):'')),
  panel(navLinks([['saved','Saved items','Heart'],['activity/listings','My listings','Package'],['urgent','Urgent requests','Zap'],['relay','Campus Relay','Repeat2'],['insights','Demand & impact','ChartNoAxesCombined'],['help','Help & disputes','LifeBuoy'],...(me.admin?[['admin','Admin dashboard','Shield']]:[])],'menu-link')+B('logout','Sign out','LogOut')));
 }
 
@@ -440,14 +550,14 @@ function matchKits(p){
  const cheap=matches[0],near=[...matches].filter(a=>sum(a)<=+p.budget).sort((a,b)=>stops(a)-stops(b)||sum(a)-sum(b))[0];
  options=[];
  const choices=[cheap,...(near&&stops(near)<stops(cheap)?[near]:[])];
- $('#kit-results').innerHTML=`<div class="stack">${missingParts.length?panel(hint('Missing · '+esc(missingParts.join(', ')),'SearchX')+A('urgent/'+encodeURIComponent(missingParts[0]),'Request missing part','Zap')):''}${choices.map((items,n)=>{
+ $('#kit-results').innerHTML=markup(`<div class="stack">${missingParts.length?panel(hint('Missing · '+esc(missingParts.join(', ')),'SearchX')+A('urgent/'+encodeURIComponent(missingParts[0]),'Request missing part','Zap')):''}${choices.map((items,n)=>{
   if(!items.length)return '';
   options.push({items:items.map(i=>({id:i.id,mode:i.mode,total:i.price*days+i.deposit})),title:p.recipe,start,end});
   const fee=sum(items),deposit=items.reduce((s,i)=>s+i.deposit,0);
   return panel('<h2>'+(n?'Fewer pickups':'Lowest cost')+'</h2>'+money('Pickup locations',stops(items))+items.map(i=>row(thumb(i),esc(i.title),esc(i.spot),rupee(i.price*days))).join('')+money('Rental',rupee(fee))+money('Deposits',rupee(deposit))+money('Total at pickups',rupee(fee+deposit),'total')+
   (fee>+p.budget?hint('Over budget by '+rupee(fee-p.budget)):B('kit:'+n,missingParts.length?'Request available parts':'Request kit','Boxes','button primary'))+
   '<small>Each owner approves their part separately.</small>');
- }).join('')}</div>`;
+ }).join('')}</div>`);
  $('#kit-results').scrollIntoView({behavior:'smooth',block:'nearest'});
 }
 function compare(){
@@ -511,54 +621,81 @@ function caseCard(c,admin){
  (c.photo?`<img class="wide" src="${esc(c.photo)}" alt="Evidence">`:'')+
  (c.reply?hint('Response · '+esc(c.reply)):admin?form('resolve:'+c.id,area('reply','Decision & reason','','required minlength="5" maxlength="700"')+submit('Resolve case','Check')):''));
 }
-function pendingStudents(){
- if(!d.hosted)return '';
- return panel('<h2>Invite requests</h2><p>Confirm membership before sending a code to a college address.</p>'+
-  (d.applications.map((r,n)=>row(I('UserRound'),esc(r.email),date(r.created),'<div class="inline wrap">'+B('prepareInvite:'+n,'Review')+B('dismiss:'+n,'Dismiss','','button danger')+'</div>')).join('')||'<small>No pending requests</small>'))+
-  panel('<h2>Student recovery</h2><p>Verify the student first. Send the code only to their registered address.</p>'+form('recover',field('email','College email','email')+submit('Issue recovery code','LockKeyhole')));
+
+function dashboard(){
+ const pending=d.pending||[],reports=d.reports||[];
+ const stats=[['students','Students',d.members.filter(m=>!m.admin&&m.verification!=='closed').length],['verification','Pending IDs',pending.length],['reports','Open reports',reports.length],['transactions','Active exchanges',d.overview?.[0]?.active||0]];
+ const queue=pending.map(doc=>{
+  const m=user(doc.user);
+  return row(avatar(m),esc(m.name),esc(m.branch)+' · '+esc(m.grad)+' · '+date(doc.submitted),B('inspect:'+m.id,'Review ID','ShieldCheck','button primary'));
+ }).join('');
+ const grouped=[...new Set(reports.map(r=>r.target))].map(id=>({id,list:reports.filter(r=>r.target===id)})).sort((a,b)=>b.list.length-a.list.length);
+ const reportList=()=>grouped.map(({id,list})=>{
+  const n=list.length,m=user(id);
+  return panel(row(avatar(m),esc(m.name),n+' independent report'+(n===1?'':'s'),badge(n>=5?'Urgent review':n>=3?'High priority':'Review'))+
+   list.map(r=>'<div class="report"><strong>'+esc(r.reason)+'</strong><small>From '+esc(user(r.reporter).name)+' · '+date(r.created)+'</small><p>'+esc(r.details)+'</p>'+(r.evidence?'<img class="wide" alt="Report evidence" src="'+esc(r.evidence)+'">':'')+'</div>').join('')+
+   '<div class="inline wrap">'+B('flag:'+id,'Restrict trading','Flag','button danger')+B('clear:'+id,'Clear reports','Check')+'</div>');
+ }).join('')||empty('No pending reports','Distinct member reports are grouped here for review.');
+ const tabs={
+  overview:()=>split(panel('<h2>Review queue</h2>'+(queue||'<p>All student IDs have been reviewed.</p>')+A('admin/verification','Manage verification','BadgeCheck'))+
+    panel('<h2>Safety & support</h2>'+row(I('Flag'),'Reports',reports.length+' to review',I('ChevronRight'),'admin/reports')+row(I('LifeBuoy'),'Support cases',d.cases.filter(c=>c.status==='open').length+' open',I('ChevronRight'),'admin/cases')),
+    panel('<h2>Campus activity</h2>'+money('Campus',esc(d.campus))+money('Live listings',live().length)+money('Total exchanges',d.overview?.[0]?.total||0)+money('Verified students',d.members.filter(m=>!m.admin&&m.verification==='verified').length)+A('account','Admin account & security','Settings'))),
+  verification:()=>panel('<h2>Student IDs</h2><p>Compare the name, institution, ID number and validity. Check uncertain cases in person.</p>'+(queue||empty('No pending IDs','New student cards will appear here.'))),
+  reports:reportList,
+  students:()=>panel('<h2>Students</h2>'+d.members.filter(m=>!m.admin&&m.verification!=='closed').map(m=>row(avatar(m),A('profile/'+m.id,esc(m.name),'','link'),esc(m.branch||'')+' · #'+m.id,'<div class="inline wrap">'+badgeFor(m)+B((m.flagged?'clear:':'flag:')+m.id,m.flagged?'Restore trading':'Flag')+B('mod:restrict:'+m.id,m.suspended?'Restore account':'Suspend','','button danger')+'</div>')).join(''))+
+   panel('<h2>Student recovery</h2><p>Check the student’s identity independently before issuing a reset code. Share it privately with the account holder.</p>'+form('recover',mail()+submit('Issue recovery code','LockKeyhole'))),
+  cases:()=>d.cases.map(c=>caseCard(c,true)).join('')||empty('No cases','All caught up.'),
+  listings:()=>panel(d.items.map(i=>row(thumb(i),A('item/'+i.id,esc(i.title),'','link'),esc(i.status),['live','paused','blocked'].includes(i.status)?B('mod:block:'+i.id,i.status==='blocked'?'Release':'Block'):'')).join('')||'<p>No listings yet.</p>'),
+  transactions:()=>panel('<h2>Recent exchanges</h2>'+((d.transactions||[]).map(o=>row(I('Package'),esc(item(o.item)?.title||'Item')+' · #'+o.id,esc(user(o.owner).name)+' · '+esc(user(o.guest).name)+' · '+date(o.start),badge(esc(o.status)))).join('')||'<p>No exchanges yet.</p>')),
+  audit:()=>panel(d.audit.map(a=>row(I('History'),esc(a.action),'By '+esc(user(a.actor).name)+' · '+date(a.created))).join('')||'<p>No recent actions</p>'),
+  security:()=>securityPanel()+A('account','Account & devices','Settings')
+ };
+ const tab=Object.hasOwn(tabs,args[0])?args[0]:'overview';
+ return header('Admin dashboard',esc(d.campus),B('logout','Sign out','LogOut'))+
+ '<div class="stats">'+stats.map(([to,label,val])=>'<a href="#admin/'+to+'"><small>'+label+'</small><strong>'+val+'</strong></a>').join('')+'</div>'+
+ '<div class="scroll-tabs">'+Object.keys(tabs).map(k=>A('admin/'+k,k[0].toUpperCase()+k.slice(1),'','button '+(k===tab?'dark':''))).join('')+'</div><div class="stack">'+tabs[tab]()+'</div>';
 }
 function admin(){
- if(!me.admin)return missing();
- const tab=args[0]||'cases';
- const views={
- cases:()=>d.cases.map(c=>caseCard(c,true)).join('')||empty('No cases','All caught up.'),
- students:()=>pendingStudents()+(d.demo?hint('Student invites are available in private campus mode.'):panel('<h2>Invite a student</h2>'+form('invite',field('email','Verified college address','email')+submit('Create invite code','UserPlus'))))+
- panel(d.members.map(m=>row(avatar(m),esc(m.name),'Member #'+m.id+' · '+m.completed+' exchanges',m.admin?badge('Admin'):B('mod:restrict:'+m.id,m.suspended?'Restore':'Restrict'))).join('')),
- listings:()=>panel(d.items.map(i=>row(thumb(i),A('item/'+i.id,esc(i.title),'','link'),esc(i.status),['live','paused','blocked'].includes(i.status)?B('mod:block:'+i.id,i.status==='blocked'?'Release':'Block'):'')).join('')||'<p>No listings</p>'),
- audit:()=>panel(d.audit.map(a=>row(I('History'),esc(a.action),'By '+esc(user(a.actor).name)+' · '+date(a.created))).join('')||'<p>No recent actions</p>')
- };
- return header('Campus administration',esc(d.campus))+
- `<div class="scroll-tabs">${Object.keys(views).map(k=>A('admin/'+k,k[0].toUpperCase()+k.slice(1),'','button '+(k===tab?'dark':''))).join('')}</div><div class="stack">${Object.hasOwn(views,tab)?views[tab]():''}</div>`;
+ if(!me)return auth(false,true);
+ return me.admin?dashboard():empty('Admin access only','Sign out of this student account to use a separate admin login.',B('logout','Sign out','LogOut'));
 }
-
+async function inspectCard(id){
+ const doc=await call('admin',{id,op:'card'}),m=user(id);
+ openModal('Review student ID','<div class="stack"><img class="id-card" alt="Student ID" src="'+esc(doc.card)+'">'+
+ '<h3>'+esc(m.name)+'</h3>'+money('College',esc(d.campus))+money('Student ID',esc(doc.number))+money('Branch',esc(m.branch))+money('Graduation',esc(m.grad))+money('Email',esc(doc.email))+money('Mobile',esc(doc.phone))+
+ hint('Either decision deletes the uploaded card. Only approve after checking the details.')+
+ B('approve:'+id+':'+doc.submitted,'Approve ID','BadgeCheck','button primary')+
+ form('reject:'+id+':'+doc.submitted,area('note','Reason for resubmission','','required minlength="5" maxlength="300"')+submit('Request resubmission','Mail'))+'</div>');
+}
 
 function info(){
  const data=[
- ['Join your campus','Use an invitation sent by the coordinator to your college email. Only members can view listings and messages.'],
+ ['Join your campus','Register with a personal or college email, mobile number and college ID. You can browse while the admin reviews your ID. Approval unlocks trading.'],
  ['Find what you need','Browse listings, compare prices or request a project kit. An owner must approve each booking.'],
  ['Meet in a public place','Check the condition, price and accessories together. Keep your home address and identification documents private.'],
  ['Confirm pickup','Settle directly with the owner. The borrower shows the short-lived code and the owner enters or scans it while both are present.'],
  ['Return and settle','Review pickup photos, agree on any deductions and return the deposit directly. Complete a fresh handover code. BorrowBox does not hold money.'],
- ['What if something goes wrong?','Open your booking and report the issue with a photo. A coordinator can review the case and respond.']
+ ['What if something goes wrong?','Open your booking and report the issue with a photo. An admin can review the case and respond.']
  ];
  return header(({how:'How it works',faq:'Common questions',safety:'Safer exchanges'})[route],esc(d.campus))+
  split(panel(data.map(([t,s],j)=>`<details ${route!=='faq'||!j?'open':''}><summary>${t}</summary><p>${s}</p></details>`).join('')),
  panel('<img src="/media/13.webp" alt="Campus" class="wide">'+A(me?'explore':'join',me?'Explore listings':'Join campus','ArrowRight','button primary')));
 }
 const missing=()=>empty('Page unavailable','This link may have expired.',A(me?'home':'welcome','Back home','House'));
-const views={welcome,recovery,apply,owner,unauthorized,signin:()=>auth(false),join:()=>auth(true),home,explore:()=>explore(false),saved:()=>explore(true),item:detail,list:listing,order:booking,activity,profile,account,notifications,inbox,chat,kit,compare,relay,urgent,insights,help,admin,how:info,safety:info,faq:info};
+const views={welcome,recovery,setup:()=>auth(false,true,true),signin:()=>auth(false),join:()=>auth(true),home,explore:()=>explore(false),saved:()=>explore(true),item:detail,list:listing,order:booking,activity,profile,account,notifications,inbox,chat,kit,compare,relay,urgent,insights,help,admin,how:info,safety:info,faq:info};
 function render(reset=true){
  let path;try{path=location.hash.slice(1).split('/').map(decodeURIComponent)}catch{path=['404']}
  route=path.shift()||(me?'home':'welcome');args=path;
- if(!me&&!['welcome','signin','join','recovery','how','faq','safety','compare',...(d.hosted?['owner','apply','unauthorized']:[]),...(d.demo?['explore','item']:[])].includes(route)){
+ if(!me&&!['welcome','signin','join','recovery','how','faq','safety','compare','admin','setup'].includes(route)){
   redirect=location.hash.slice(1);route='signin';
  }
- if(me&&['signin','join','recovery','welcome','apply','owner'].includes(route))route=route==='owner'&&me.admin?'admin':'home';
- if(!d.hosted&&['owner','apply','unauthorized'].includes(route))route='404';
+ if(!me&&route==='admin')args=[];
+ if(me&&['signin','join','recovery','welcome','setup'].includes(route))route=me.admin?'admin':'home';
+ if(me&&!trading()&&['list','chat','urgent','relay'].includes(route))route='account';
  document.body.className=route+(me?' logged':'');
  const y=scrollY;
- root.innerHTML=nav()+`<main class="${route==='welcome'?'landing':''}">${Object.hasOwn(views,route)?views[route]():missing()}</main>`+dock()+
- `<footer><span>BorrowBox · ${esc(d.campus)}${d.demo?' · Sample data':''}</span>${A('safety','Safety','','link')}${A('faq','FAQ','','link')}${me?B('more','More tools','','link'):''}</footer>`;
+ root.innerHTML=markup(nav()+`<main class="${route==='welcome'?'landing':''}">${(d.sample?'<div class="notice">'+I('Info')+'Practice campus · Changes stay in this tab and reset on refresh.'+B('logout','Exit','','link')+'</div>':me?tradingNote():'')+(Object.hasOwn(views,route)?views[route]():missing())}</main>`+dock()+
+ `<footer><span>BorrowBox · ${esc(d.campus)}${d.demo?' · Sample data':''}</span>${A('safety','Safety','','link')}${A('faq','FAQ','','link')}${me?B('more','More tools','','link'):''}</footer>`);
  listingMode();breakdown();if(route==='compare')costs();
  if($('#messages')){
    $('#messages').scrollTop=$('#messages').scrollHeight;
@@ -591,19 +728,21 @@ async function click(action){
   case 'more':more();break;
   case 'filters':openModal('Filters',$('.filters').innerHTML);break;
   case 'save':if(ensure())await change('save',{id,on:!d.saved.includes(id)},null,d.saved.includes(id)?'Removed from saved':'Saved');break;
-  case 'owner':await change('owner',{},'admin/students');break;
-  case 'prepareInvite':{
-   const addr=d.applications[id].email;
-   openModal('Review membership',form('invite',hint('Confirm this student belongs to your campus.')+field('email','College address','email',addr,'required readonly')+submit('Create invite code','UserPlus')));
+
+  case 'step':step(id);break;
+  case 'editContact':case 'editPassword':case 'backup':case 'factorStart':case 'factorOff':credentialDialog(op);break;
+  case 'resubmit':openModal('Update student ID',form('resubmit',schoolFields(me)+cardFields()+submit('Send for review','Check')));break;
+  case 'inspect':await inspectCard(id);break;
+  case 'approve':await change('admin',{id,op:'approve',submitted:+b},null,'ID approved.');break;
+  case 'flag':case 'clear':openModal(op==='flag'?'Restrict trading':'Clear restrictions & reports',form(op+':'+id,hint('This decision will be logged. The reason will be shared with the student. Do not include reporter details.')+area('note','Reason for '+esc(user(id).name),'','required minlength="5" maxlength="300"')+submit('Confirm decision','Check')));break;
+  case 'reportMember':openModal('Report '+esc(user(id).name),form('reportMember:'+id,select('reason','Reason',dict(['Item not returned','Damaged item','Fake listing','Payment fraud','False identity','Abusive behaviour','Misleading condition','Other']))+area('details','What happened?','','required minlength="8" maxlength="800"')+uploader('Attach evidence (optional)')+submit('Send report','Flag')));break;
+  case 'logout':redirect='';await change('logout',{},'welcome');break;
+  case 'view':{
+   const el=$('#large'),path=item(args[0]).photos[id];
+   if(remote&&path.startsWith('/photo/')){el.dataset.photo=path;await loadPhoto(el)}
+   else el.src=remote&&path.startsWith('/media/')?'./public'+path:path;
    break;
   }
-  case 'dismiss':await change('dismiss',{email:d.applications[id].email},null,'Request dismissed.');break;
-  case 'sample':case 'logout':{
-   if(op==='logout'&&d.hosted&&me.admin){await call('logout',{});location.replace('/coordinator-exit');break}
-   const to=op==='logout'?'welcome':redirect||'home';redirect='';
-   await change(op,{role:a},to);break;
-  }
-  case 'view':$('#large').src=item(args[0]).photos[id];break;
   case 'share':{
    if(navigator.share)await navigator.share({title:item(args[0]).title,url:location.href});
    else{await navigator.clipboard.writeText(location.href);toast('Listing link copied.')}break;
@@ -637,21 +776,40 @@ async function submitForm(f){
  const [op,a,b]=f.dataset.form.split(':'),id=+a,p=Object.fromEntries(new FormData(f));
  switch(op){
   case 'search':case 'filters':filterResults(p);break;
-  case 'apply':{
-   await call('apply',p);
-   f.reset();
-   openModal('Request received',hint('If this address is eligible, your coordinator can send an invite after review.')+A('join','Enter an invite code','Mail','button primary'));break;
+  case 'recover':{
+   const {code}=await call('recover',p);
+   f.reset();openModal('Student recovery',hint('Send privately after checking the account holder. This code expires in 15 minutes.')+'<code class="private-key">'+esc(code)+'</code>');break;
   }
-  case 'recover':case 'invite':{
-   const {code}=await call(op,p);
-   f.reset();close();
-   const reset=op==='recover';
-   openModal(reset?'Recovery code':'Campus invite',hint('Send this code privately to '+esc(p.email)+'. It expires in '+(reset?'15 minutes':'24 hours')+'. No automatic email is sent.')+'<p class="invite-code">'+esc(code)+'</p>');
-   if(!reset){await sync();render(false)}
+  case 'reportMember':await change('report',{id,details:p.details,reason:p.reason,photo:await upload(p.photos,true)},null,'Report sent for review.');break;
+  case 'reject':case 'flag':case 'clear':await change('admin',{op,id,note:p.note,submitted:+b||0},null,'Decision recorded.');break;
+  case 'factorStart':{
+   const {key}=await call(op,p);
+   openModal('Connect authenticator',form('factorFinish',hint('Add this setup key to your authenticator app as a time-based key. Confirm within 10 minutes.')+'<code class="private-key">'+esc(key)+'</code><input type="hidden" name="key" value="'+esc(key)+'">'+passField('current','Current password')+otp()+submit('Enable two-step login','ShieldCheck')));
    break;
   }
-  case 'reset':case 'register':case 'login':{
-   const to=redirect||'home';await change(op,p,to);redirect='';break;
+  case 'security':case 'contact':case 'factorFinish':case 'factorOff':
+  case 'setup':case 'adminLogin':case 'resubmit':case 'reset':case 'register':case 'login':{
+   if(op==='register'&&f.querySelectorAll('.stage')[2].hidden){
+    step(f.querySelectorAll('.stage')[0].hidden?2:1);return;
+   }
+   if('confirm' in p&&p.password!==p.confirm)throw Error('Passwords do not match.');
+   if(op==='register'||op==='resubmit'){
+    p.card=await upload(p.photos,false,true);delete p.photos;p.consent=!!p.consent;
+   }
+   const access=['setup','adminLogin','reset','register','login'].includes(op);
+   const result=await call(op,p);
+   await sync();
+   if(access&&!me)throw Error('Your session could not be opened. Please sign in.');
+   close();
+   if(access){
+    const dest=me.admin?'admin':redirect||'home';
+    redirect='';go(dest);
+   }else render(false);
+   if(result.backup){
+    if(access&&location.hash)pendingBackup=result.backup;
+    else showBackup(result.backup);
+   }else if(!access)toast('Account updated.');
+   break;
   }
   case 'listing':{
    const files=Array.from(f.elements.photos.files);
@@ -691,6 +849,12 @@ document.addEventListener('click',async e=>{
  const btn=e.target.closest('[data-do]');if(!btn||btn.disabled)return;
  btn.disabled=true;try{await click(btn.dataset.do)}catch(err){problem(err)}finally{btn.disabled=false}
 });
+document.addEventListener('keydown',e=>{
+ if(e.key==='Enter'&&e.target.matches('form[data-form=register] input:not([type=file])')){
+  const next=e.target.closest('.stage')?.querySelector('[data-do^="step:"]');
+  if(next?.classList.contains('primary')){e.preventDefault();next.click()}
+ }
+});
 document.addEventListener('submit',async e=>{
  e.preventDefault();const f=e.target;if(f.dataset.busy)return;f.dataset.busy='1';
  const btn=f.querySelector('button[type=submit]');if(btn)btn.disabled=true;
@@ -710,11 +874,12 @@ document.addEventListener('change',e=>{
   }
  }
 });
-window.addEventListener('hashchange',()=>{close();if(d)render()});
+let pendingBackup;
+window.addEventListener('hashchange',()=>{close();if(d)render();if(pendingBackup){showBackup(pendingBackup);pendingBackup=''}});
 window.addEventListener('online',()=>{if(!d)location.reload();else poll()});
 window.addEventListener('offline',()=>toast('Offline · changes require a connection.'));
 async function poll(){
- if(!me||document.hidden||modal.open||Date.now()-lastPoll<3000||!navigator.onLine||$('[data-busy]'))return;
+ if(!me||d.sample||document.hidden||modal.open||Date.now()-lastPoll<3000||!navigator.onLine||$('[data-busy]'))return;
  const old=d;
  try{
   const next=await call(d.hosted?'state?revision='+d.revision+'&viewer='+me.id:'state');
@@ -724,16 +889,24 @@ async function poll(){
   if(!me||me.id!==old.me?.id){redirect='';go(me?'home':'signin');return}
   if(d.me.alerts&&d.notices[0]?.id> (old.notices[0]?.id||0))toast(d.notices[0].text);
   const changed=k=>JSON.stringify(old[k])!==JSON.stringify(d[k]);
+  if(changed('me')&&route==='account'){render(false);return}
   if(route==='chat'&&changed('messages')){
     const box=$('#messages');box.innerHTML=messageList();box.scrollTop=box.scrollHeight;
     await call('read',{item:+args[0],from:+args[1]});
   }
-  if(!document.activeElement?.matches('input,textarea,select')&&['activity','order','home','inbox','notifications','admin','relay','explore'].includes(route)&&['orders','items','notices','messages','cases','slots','applications','needs','offers'].some(changed))render(false);
+  if(!document.activeElement?.matches('input,textarea,select')&&['activity','order','home','inbox','notifications','admin','relay','explore'].includes(route)&&['orders','items','notices','messages','cases','slots','pending','reports','members','audit','transactions','me','needs','offers'].some(changed))render(false);
   else if($('.account')&&(changed('notices')||changed('messages')))$('header').outerHTML=nav();
  }catch{}
 }
 setInterval(poll,7000);setInterval(countdown,1000);
-if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
+if(remote)new MutationObserver(changes=>{
+ for(const change of changes)for(const node of change.addedNodes){
+  if(node.nodeType!==1)continue;
+  if(node.matches('img[data-photo]'))loadPhoto(node);
+  node.querySelectorAll('img[data-photo]').forEach(loadPhoto);
+ }
+}).observe(document.body,{childList:true,subtree:true});
+if(!remote&&'serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
 async function start(){
  try{await sync()}catch{root.innerHTML=empty('Unable to connect','Check your network and reopen BorrowBox.',B('retry','Try again','RefreshCw'),'WifiOff');$('[data-do=retry]').onclick=()=>location.reload();return}
  render();

@@ -4,13 +4,14 @@ export function marketplace(ctx, QRCode) {
  const {one,all,run,str,num,token,hash,check,issue,cleanEmail,randomInt,sidForCode,campus}=ctx;
 const day=86400000, hour=3600000;
 const live="('approved','active','disputed')";
-const role=async (uid)=>await one('SELECT id,name,email,admin,joined,about,alerts FROM users WHERE id=? AND suspended=0',uid);
+const role=async (uid)=>await one('SELECT id,name,email,admin,joined,about,alerts,verification,review_note,flagged,flag_note,branch,grad,phone,(totp IS NOT NULL) AS mfa FROM users WHERE id=? AND suspended=0',uid);
 function signal(uid,text,link){
  run('INSERT INTO notices(user,text,link,created) VALUES(?,?,?,?)',uid,text,link,Date.now());
 }
 function log(uid,text){
  run('INSERT INTO audit(actor,action,created) VALUES(?,?,?)',uid,text,Date.now());
 }
+const trusted=m=>m&&!m.flagged&&(m.admin||m.verification==='verified');
 async function itemOf(id){
  const row=await one('SELECT * FROM items WHERE id=?',num(id));
  check(row,'Listing unavailable',404);
@@ -53,7 +54,7 @@ async function conflict(item,mode,start,end,except=0){
 }
 async function request(uid,b,kit=''){
  const i=await itemOf(b.item);
- check(i.status==='live'&&i.owner!==uid&&await role(i.owner),'That item is unavailable.');
+ check(i.status==='live'&&i.owner!==uid&&trusted(await role(i.owner)),'That item is unavailable.');
  const mode=b.mode;
  check(mode===i.mode||(mode==='sell'&&i.buy>0),'That listing type is unavailable.');
  const now=Date.now(), start=num(b.start),end=mode==='sell'?start+hour:num(b.end);
@@ -73,6 +74,7 @@ async function change(uid,b){
  const o=await orderOf(b.id,uid),owner=uid===o.owner,i=await itemOf(o.item);
  const other=owner?o.guest:o.owner,now=Date.now(),op=b.op;
  let state;
+ if(o.status==='approved'&&op!=='cancel')check(trusted(await role(o.guest))&&trusted(await role(o.owner)),'Pickup paused. Contact support.',403);
  if(op==='cancel'){
    check(['pending','counter','approved'].includes(o.status),'Booking cannot be cancelled now.');
    state=owner?'declined':'cancelled';
@@ -82,7 +84,7 @@ async function change(uid,b){
    state='counter';
  }else if(op==='approve'){
    check((o.status==='pending'&&owner)||(o.status==='counter'&&!owner),'Waiting for the other student.',403);
-   check(i.status==='live'&&o.end>now&&await role(other),'Request or listing expired.');
+   check(i.status==='live'&&o.end>now&&trusted(await role(other)),'Request or listing expired.');
    check(!await conflict(o.item,o.mode,o.start,o.end,o.id),'Someone already booked this slot.',409);
    if(o.status==='counter')run('UPDATE orders SET fee=counter WHERE id=?',o.id);
    state='approved';
@@ -123,7 +125,7 @@ async function change(uid,b){
 }
 async function sendMessage(uid,b){
  const i=await itemOf(b.item),to=num(b.to);
- check(to!==uid && await role(to) && (i.owner===uid||i.owner===to),'Invalid recipient.');
+ check(to!==uid && trusted(await role(to)) && (i.owner===uid||i.owner===to),'Invalid recipient.');
  if(uid===i.owner)check(await one('SELECT id FROM messages WHERE item=? AND sender=? AND recipient=?',i.id,to,uid)||await one('SELECT id FROM orders WHERE item=? AND guest=?',i.id,to),'This conversation has not started.');
  run('INSERT INTO messages(sender,recipient,item,body,created) VALUES(?,?,?,?,?)',uid,to,i.id,str(b.body,1,1000),Date.now());
  return {};
@@ -144,9 +146,33 @@ async function support(uid,b){
  return {id};
 }
 async function moderate(uid,b){
- check((await role(uid))?.admin,'Coordinator access required.',403);
+ check((await role(uid))?.admin,'Admin access required.',403);
  const id=num(b.id);
- if(b.op==='resolve'){
+ if(['card','approve','reject','flag','clear'].includes(b.op)){
+   const u=await one('SELECT id,admin,email,phone,verification,identity_hash FROM users WHERE id=?',id);
+   check(u&&!u.admin&&u.email.includes('@'),'Student unavailable.');
+   if(['card','approve','reject'].includes(b.op)){
+    const doc=await one('SELECT * FROM student_cards WHERE user=?',id);
+    check(doc&&u.verification==='pending','No pending card.');
+    if(b.op==='card'){
+     log(uid,'Viewed student card #'+id);
+     return {card:doc.card,number:doc.number,email:u.email,phone:u.phone,submitted:doc.submitted};
+    }
+    check(b.submitted===doc.submitted,'This card has changed. Review it again.',409);
+    const ok=b.op==='approve',note=ok?'':str(b.note,5,300);
+    if(ok)check(!await one("SELECT id FROM users WHERE verification='verified' AND identity_hash=?",u.identity_hash),'Another student already uses this ID.',409);
+    run('UPDATE users SET verification=?,review_note=? WHERE id=?',ok?'verified':'rejected',note,id);
+    run('DELETE FROM student_cards WHERE user=?',id);
+    signal(id,ok?'Student ID approved. You can now trade.':'ID needs an update. '+note,'account');
+   }else{
+    const on=b.op==='flag',note=str(b.note,5,300);
+    run("UPDATE users SET flagged=?,flag_note=? WHERE id=?",+on,on?note:'',id);
+    if(on)run("UPDATE items SET status='paused' WHERE owner=? AND status='live'",id);
+    run("UPDATE reports SET status=?,decision=? WHERE target=? AND status='open'",on?'confirmed':'dismissed',note,id);
+    signal(id,(on?'Trading restricted. ':'Account reviewed. ')+note,'account');
+    log(uid,'Decision for #'+id+' · '+note);
+   }
+ }else if(b.op==='resolve'){
    const c=await one("SELECT * FROM cases WHERE id=? AND status='open'",id);
    check(c,'Case is not open.');
    const reply=str(b.reply,5,700);
@@ -159,7 +185,7 @@ async function moderate(uid,b){
    signal(c.user,'Case #'+id+' resolved','help');
  }else if(b.op==='restrict'){
    const u=await one('SELECT * FROM users WHERE id=?',id);
-   check(u&&!u.admin&&u.email.includes('@'),'Cannot restrict a coordinator or a deleted account.');
+   check(u&&!u.admin&&u.email.includes('@'),'Cannot restrict a admin or a deleted account.');
    check(!await one(`SELECT id FROM orders WHERE (guest=? OR owner=?) AND status IN ${live}`,id,id),'Resolve outstanding bookings first.');
    run('UPDATE users SET suspended=1-suspended WHERE id=?',id);
    run('DELETE FROM sessions WHERE user=?',id);
@@ -179,7 +205,20 @@ async function action(uid,method,b,sid){
   const me=await role(uid);
   check(me,'Sign in to continue.',401);
   const now=Date.now();
+  if(!trusted(me)){
+   const existing=method==='change'&&(b.op==='cancel'||((await orderOf(b.id,uid)).status==='active'&&['code','confirm'].includes(b.op)));
+   check(existing||['save','read','case','profile','revoke','delete'].includes(method),'Trading requires an approved student ID and an unrestricted account.',403);
+  }
   switch(method){
+   case 'report':{
+    const person=await role(num(b.id));
+    check(person&&!person.admin&&person.id!==uid,'Select another student.');
+    check(!await one("SELECT id FROM reports WHERE reporter=? AND target=? AND status='open'",uid,person.id),'Your report is already under review.',409);
+    const photo=b.photo?await uploaded(uid,b.photo,'evidence'):'';
+    run('INSERT INTO reports(reporter,target,reason,details,evidence,created) VALUES(?,?,?,?,?,?)',uid,person.id,str(b.reason,3,55),str(b.details,8,800),photo,now);
+    for(const a of await all('SELECT id FROM users WHERE admin=1'))signal(a.id,'New member report #'+person.id,'admin/reports');
+    return {};
+   }
    case 'item':return await saveItem(uid,b);
    case 'status':{
     const i=await itemOf(b.id);
@@ -252,31 +291,22 @@ async function action(uid,method,b,sid){
     signal(to,'You received a new rating.','profile/'+to);break;
    }
    case 'case':return await support(uid,b);
-   case 'dismiss':{
-    check(me.admin,'Coordinator access required.',403);
-    run('DELETE FROM applications WHERE email=?',cleanEmail(b.email));
-    log(uid,'Dismissed an access request');return {};
-   }
    case 'recover':{
-    check(me.admin,'Coordinator access required.',403);
+    check(me.admin,'Admin access required.',403);
     const result=await issue(b.email,'reset');
     log(uid,'Issued a password reset code');return result;
    }
-   case 'invite':{
-    check(me.admin,'Coordinator access required.',403);
-    const result=await issue(b.email);
-    log(uid,'Issued a student invite');
-    return result;
-   }
    case 'admin':return await moderate(uid,b);
    case 'profile':
-    run('UPDATE users SET name=?,about=?,alerts=? WHERE id=?',str(b.name,2,45),str(b.about,0,200),+!!b.alerts,uid);break;
+    run('UPDATE users SET name=?,about=?,alerts=? WHERE id=?',me.admin?str(b.name,2,45):me.name,str(b.about,0,200),+!!b.alerts,uid);break;
    case 'revoke':run('DELETE FROM sessions WHERE user=? AND token<>?',uid,sid);break;
    case 'delete':{
-    check(!me.admin&&b.confirm==='DELETE','Coordinator accounts must be managed locally.');
+    check(!me.admin&&b.confirm==='DELETE','Admin accounts must be managed locally.');
     check(!await one("SELECT 1 FROM orders WHERE (owner=? OR guest=?) AND status IN ('active','approved','disputed')",uid,uid)&&!await one("SELECT 1 FROM cases WHERE user=? AND status='open'",uid),'Close active exchanges and cases first.');
     run("UPDATE orders SET status='cancelled' WHERE (guest=? OR owner=?) AND status IN ('pending','counter')",uid,uid);
-    run("UPDATE users SET name='Former member',email=?,about='',password='',suspended=1 WHERE id=?",token(),uid);
+    run("UPDATE users SET name='Former member',email=?,about='',password='',phone='',grad=NULL,branch='',verification='closed',backup=NULL,identity_hash=NULL,suspended=1 WHERE id=?",token(),uid);
+    run('DELETE FROM student_cards WHERE user=?',uid);
+    run('DELETE FROM recovery WHERE user=?',uid);
     run("UPDATE items SET status='archived' WHERE owner=?",uid);
     run("UPDATE needs SET status='closed' WHERE user=?",uid);
     for(const t of ['saves','notices','sessions'])run('DELETE FROM '+t+' WHERE user=?',uid);
@@ -289,7 +319,7 @@ async function action(uid,method,b,sid){
 async function state(uid){
  const me=uid?await role(uid):null,admin=!!me?.admin;
  const now=Date.now();
- const out={hosted:true,demo:false,campus,domain:'',me:me||null,items:[],members:[],orders:[],messages:[],notices:[],saved:[],reviews:[],needs:[],offers:[],cases:[],slots:[],audit:[],sessions:[],applications:[]};
+ const out={hosted:true,demo:false,campus,domain:'',me:me||null,items:[],members:[],orders:[],messages:[],notices:[],saved:[],reviews:[],needs:[],offers:[],cases:[],slots:[],audit:[],sessions:[],reports:[],pending:[]};
  if(!me)return out;
  const fields=[],statements=[];
  function select(name,sql,...args){
@@ -300,7 +330,7 @@ async function state(uid){
  (i.status='live' AND u.suspended=0) OR ? OR i.owner=? OR i.id IN (
  SELECT item FROM orders WHERE owner=? OR guest=? UNION SELECT item FROM messages WHERE sender=? OR recipient=?)
  ORDER BY i.created DESC`,+admin,uid||0,uid||0,uid||0,uid||0,uid||0);
- select('members',`SELECT id,name,joined,about,admin,suspended,
+ select('members',`SELECT id,name,joined,about,admin,suspended,branch,grad,flagged,verification,
  (SELECT count(*) FROM orders o WHERE o.status='completed' AND (o.guest=u.id OR o.owner=u.id)) AS completed,
  (SELECT count(*) FROM orders o WHERE o.guest=u.id AND returned<=o.end) AS ontime,
  (SELECT count(*) FROM orders o WHERE o.guest=u.id AND returned IS NOT NULL) AS returns
@@ -320,7 +350,12 @@ async function state(uid){
  select('sessions','SELECT device,expires FROM sessions WHERE user=? AND expires>?',uid,now);
  if(admin)select('audit','SELECT * FROM audit ORDER BY id DESC LIMIT 100');
 
- if(admin)select('applications','SELECT email,created FROM applications ORDER BY created LIMIT 100');
+ if(admin){
+  select('pending','SELECT user,submitted FROM student_cards ORDER BY submitted');
+  select('reports',"SELECT * FROM reports WHERE status='open' ORDER BY created DESC");
+  select('overview',"SELECT count(*) AS total,sum(CASE WHEN status IN ('active','approved') THEN 1 ELSE 0 END) AS active FROM orders");
+  select('transactions','SELECT id,item,owner,guest,start,end,mode,status FROM orders ORDER BY updated DESC LIMIT 100');
+ }
  const rows=await ctx.batch(statements);
  fields.forEach((key,i)=>out[key]=rows[i].results);
  const blocked=new Set(out.members.filter(m=>m.suspended).map(m=>m.id));
