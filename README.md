@@ -4,7 +4,21 @@ A single-campus web app for renting, lending for free and buying used items. Stu
 
 ![BorrowBox campus exchange](public/media/20.webp)
 
-## Try it locally
+## [Open BorrowBox](https://priince02x.github.io/BorrowBox/)
+
+The public link opens the live campus app. Sign in to see listings, message members or request items. The public rent-or-buy calculator works without an account.
+
+- **New students** can select **Join campus → Request an invite**. Once approved, register with the same college email and the single-use invitation code. Invitations expire in 24 hours.
+- **Returning students** can select **Log in** and use their email and password.
+- **Campus coordinator** can use **Log in → Coordinator sign-in → Open dashboard → Students**. Verify each request, generate a code and send it privately to the verified college address. Email delivery is manual. Only the site owner can use coordinator access.
+
+## Hosted app
+
+The root page forwards visitors to the HTTPS app and preserves links to specific views. The browser and API share one origin. The server checks permissions for each request, including private photos. The hosted campus starts empty and never enables sample sign-in.
+
+The Worker source is in `cloud/`. It uses the `DB` database with migrations in `cloud/drizzle/`, a private `BUCKET` for uploads, and server secrets `COORDINATOR_EMAIL` and `CREDENTIAL_PEPPER`. The host must supply verified identity headers and strip client-supplied identity headers. Configure its sign-in and sign-out paths when running `node cloud/build.mjs <build-directory> <sign-in-path> <sign-out-path>`. Updating the repository does not redeploy the Worker.
+
+## Local development
 
 Use **Node.js 24 or newer**. Everything needed at runtime is included. There is no package installation, API key, cloud account or payment setup.
 
@@ -31,7 +45,7 @@ Open **Smart Kit** as Student. For the default one-day parking sensor example, c
 
 The matcher checks listing titles, dates, rental duration, parts already owned and budget. It supports up to eight distinct part descriptions and compares a bounded set of options. Check electrical and physical compatibility yourself. A replacement shows the new cost before any request is sent.
 
-## Start a private campus
+## Run a separate campus locally
 
 The operator creates one invitation for an already verified college email. Replace the example address below with the intended administrator's address.
 
@@ -76,11 +90,11 @@ Set environment variables before the first launch. Use the same settings for the
 
 ## Storage and operating limits
 
-Node serves the responsive frontend and same-origin JSON API. The built-in SQLite database stores accounts, photos and exchange records. The browser compresses photos to JPEG. The server limits each image to 1.2 MB and each member to 50 MB. Local disk space is finite. Back up the private directory with the server stopped and protect backups like the database. Keep runtime data, invitation codes and credentials out of Git.
+In the local version, Node serves the responsive frontend and same-origin JSON API. The built-in SQLite database stores accounts, photos and exchange records. The browser compresses photos to JPEG. The server limits each image to 1.2 MB and each member to 50 MB. Local disk space is finite. Back up the private directory with the server stopped and protect backups like the database. Keep runtime data, invitation codes and credentials out of Git.
 
 Students settle payments and refunds directly at the meetup. The app records confirmations. It cannot verify a bank transfer, hold a deposit or issue a refund. No government ID or home address is required. Coordinators verify membership manually. Removing an account disables access and anonymises the profile. Messages, photos and transaction records may remain for support.
 
-The app is designed for a small campus pilot on one persistent Node server. Use HTTPS and a reverse proxy for network access. Configure `APP_ORIGIN` and keep the backend port private. A static file host alone cannot run SQLite or the API. The service worker caches public assets. A live connection is required for the marketplace and messages, which refresh periodically.
+For a self-hosted campus on one persistent Node server, use HTTPS and a reverse proxy for network access. Configure `APP_ORIGIN` and keep the backend port private. A static file host alone cannot run SQLite or the API. The service worker caches public assets. A live connection is required for the marketplace and messages, which refresh periodically.
 
 Before inviting real users, define retention and dispute policies, assign trained coordinators, test backups, review upload handling and run security and load tests for the expected usage. The current implementation fetches campus inventory in one response. Larger deployments will need pagination and more granular updates.
 
@@ -91,10 +105,6 @@ npm test
 ```
 
 Tests use disposable databases. They cover invitations, account recovery, access controls, photo permissions, bookings, disputes, replay prevention, sale offers, kit replacement, HTML rendering and price comparisons. The optional `node tests/ui.cjs` suite requires a separately installed Playwright and Chromium. Neither is required to run the app.
-
-## Publish the packaged release
-
-The release ZIP includes `BorrowBox.bundle` with the committed source history. **Publish-GitHub.cmd** on Windows, or `node scripts/publish.cjs` on other systems, uses [Git](https://git-scm.com/) and [GitHub CLI](https://cli.github.com/) to sign in as `priince02x`, create a private `priince02x/BorrowBox` repository if missing, push `main` and verify its commit. The script stops if the account differs, the destination is public, or an existing repository has different work. It publishes the bundled commits only. Local edits, uploaded photos and databases are excluded. Hosting is separate.
 
 ## Included assets
 

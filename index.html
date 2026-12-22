@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>BorrowBox · Campus exchange</title>
+  <meta name="description" content="Rent, borrow or buy second-hand from students on your campus.">
+  <link rel="canonical" href="https://borrowbox-campus.magiclamb8192.chatgpt.site/">
+  <link rel="icon" href="./public/icon.svg">
+  <script>
+    const campus = new URL(document.querySelector('link[rel="canonical"]').href);
+    campus.hash = location.hash;
+    location.replace(campus.href);
+  </script>
+  <noscript><meta http-equiv="refresh" content="0;url=https://borrowbox-campus.magiclamb8192.chatgpt.site/"></noscript>
+  <style>
+    body { margin: 0; min-height: 100svh; display: grid; place-items: center; font-family: system-ui, sans-serif; color: #142f27; text-align: center }
+    a { display: inline-block; padding: .9em 1.5em; color: white; background: #176344; border-radius: 2em; text-decoration: none }
+  </style>
+</head>
+<body>
+  <main>
+    <img src="./public/icon.svg" width="58" height="58" alt="">
+    <h1>BorrowBox</h1>
+    <a href="https://borrowbox-campus.magiclamb8192.chatgpt.site/">Open campus marketplace</a>
+  </main>
+</body>
+</html>

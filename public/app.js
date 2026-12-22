@@ -87,7 +87,7 @@ const navLinks=(list,cl='')=>list.map(([r,t,icon])=>A(r,t,icon,cl+(route===r?' s
 function nav(){
  let unread=d.notices.filter(n=>!n.seen).length;
  let chats=d.messages.filter(m=>m.recipient===me?.id&&!m.seen).length;
- const links=me?[['home','Home'],['explore','Explore'],['kit','Smart Kit'],['activity','Activity']]:[['explore','Marketplace'],['how','How it works'],['kit','Smart Kit'],['safety','Safety'],['faq','FAQ']];
+ const links=me?[['home','Home'],['explore','Explore'],['kit','Smart Kit'],['activity','Activity']]:[['explore','Marketplace'],['how','How it works'],['kit','Smart Kit'],['compare','Rent or buy?'],['safety','Safety']];
  return `<header><div class="bar">${brand()}<nav>${navLinks(links)}${me?B('more','More '+I('ChevronDown',14),'','navmore'):''}</nav>
  <div class="inline account">${me?`${A('list','List an item','Plus','button primary desktop')}${A('inbox',chats?'<i></i>':'','MessageCircle','icon msg')}${A('notifications',unread?'<i></i>':'','Bell','icon bell')}${A('account',avatar(),'','userlink')}`:
  `${A('signin','Log in','','button plain')}${A('join','Join campus '+I('ArrowUpRight',18),'','button primary desktop')}${ico('more','Open menu','Menu','icon mobile')}`}</div></div></header>`;
@@ -97,7 +97,7 @@ function dock(){
 }
 function more(){
  const entries=me?[['urgent','Urgent requests','Zap'],['relay','Campus Relay','Repeat2'],['saved','Saved items','Heart'],['compare','Rent or buy?','Scale'],['insights','Campus demand & impact','ChartNoAxesCombined'],['account','Account & settings','Settings'],['help','Help & disputes','LifeBuoy'],...(me.admin?[['admin','Admin dashboard','Shield']]:[])]:
- [['explore','Marketplace','Compass'],['join','Join campus','UserPlus'],['how','How it works','Package'],['safety','Safety','ShieldCheck'],['faq','Common questions','CircleHelp']];
+ [['explore','Marketplace','Compass'],['join','Join campus','UserPlus'],['compare','Rent or buy?','Scale'],['how','How it works','Package'],['safety','Safety','ShieldCheck'],['faq','Common questions','CircleHelp']];
  openModal('Campus tools',navLinks(entries,'menu-link'));
 }
 const search=(value='',hero=false)=>form('search',`${I('Search',22)}<input aria-label="Search campus listings" name="q" type="search" maxlength="80" placeholder="${hero?'Try “camera” or “lab kit”':'Search campus listings'}" value="${esc(value)}"><button aria-label="Search" class="button primary">${hero?'<span>Explore</span>':''}${I('ArrowRight')}</button>`,'search');
@@ -106,11 +106,18 @@ function card(i){
 }
 const grid=(items,cl='')=>items.length?`<div class="grid ${cl}">${items.map(card).join('')}</div>`:empty('No matches yet','Change the filters or ask students directly.',A('urgent','Post a request','Zap'));
 const seeAll=()=>A('explore','Explore all '+I('ArrowRight',16),'','link');
+function publicCategories(){
+ const tiles=[['Electronics',16],['Lab & tools',2],['Books',4],['Sports',6],['Cameras',1]];
+ const cards=tiles.map(([name,pic])=>`<article class="card"><a href="#explore/all//${encodeURIComponent(name)}"><div class="product-image"><img src="/media/${pic}.webp" alt=""></div><h3>${esc(name)}</h3></a></article>`).join('');
+ return section('Browse by category','<div class="grid five">'+cards+'</div>',A('explore','All categories','Compass','link'))+
+ section('Campus tools','<div class="twocol">'+panel(row(I('Scale',30),'Rent or buy?','Compare rental fees and what you could get back from resale.',I('ChevronRight'),'compare'))+
+ panel(row(I('Boxes',30),'Smart Kit','Find your project parts by date, budget and pickup location.',I('ChevronRight'),'kit'))+'</div>');
+}
 function welcome(){
  const camera=live().find(i=>i.photos[0]==='/media/1.webp');
  return `<section class="hero"><div><span class="verified">${I('ShieldCheck')} Campus marketplace</span><h1>Why buy it<br><em>for one day?</em></h1><p>Rent, borrow or buy second-hand from students on your campus.</p>${search('',true)}</div>
  ${camera?`<a href="#item/${camera.id}" class="glass-feature">${thumb(camera)}<div><strong>${esc(camera.title)}</strong><small>${rupee(camera.price)} / day</small></div>${I('ArrowUpRight',23)}</a>`:''}</section>
- ${live().length?section('Around campus',grid(live().slice(0,5),'five'),seeAll()):
+ ${d.hosted?publicCategories():live().length?section('Around campus',grid(live().slice(0,5),'five'),seeAll()):
  section('Join your campus',`<div class="twocol">${panel('<h2>'+esc(d.campus)+'</h2><p>Use your personal campus invite to see listings and meet other members.</p>'+A('join','Get started','ArrowRight','button primary'))}${panel('<h2>Already a member?</h2><p>Sign in to see your requests, saved items and handovers.</p>'+A('signin','Sign in','UserRound'))}</div>`)}
  ${d.demo?hint('Sample campus · Try different student accounts from the sign-in screen. No real payments.','Info'):''}`;
 }
@@ -119,7 +126,7 @@ function home(){
  return `<div class="home-top"><div><span class="muted">${I('MapPin',17)} ${esc(d.campus)}</span><h1>What do you need?</h1>${search()}<div class="quick">${navLinks([['explore/rent','Rent','CalendarDays'],['explore/sell','Buy used','ShoppingBag'],['explore/free','Borrow free','HandHeart'],['urgent','Urgent','Zap']],'button')}</div></div>
  <a class="kit-banner" href="#kit">${I('Boxes',30)}<h2>Build a kit</h2><p>Match the parts to your budget and lab date.</p><b>Open Smart Kit ${I('ArrowUpRight',17)}</b></a></div>
  ${pending.length?`<div class="twocol">${pending.map(o=>panel(orderRow(o),'compact')).join('')}</div>`:''}
- ${section('Near you',grid(live().slice(0,8)),seeAll())}
+ ${section('Near you',live().length?grid(live().slice(0,8)):empty('Be the first to list an item','Share a book, calculator or other spare item with your campus.',A('list','List an item','Plus','button primary')),seeAll())}
  ${section('Campus tools',`<div class="twocol">${panel(row(I('Repeat2',30),'Campus Relay','Book shared time slots.',I('ArrowRight'),'relay'))}${panel(row(I('Scale',30),'Rent or buy?','Compare costs after resale.',I('ArrowRight'),'compare'))}</div>`)}`;
 }
 
@@ -128,10 +135,22 @@ function recovery(){
  return '<div class="narrow">'+panel('<h1>Reset password</h1>'+hint('Ask your campus coordinator to send a recovery code to your college email. It expires in 15 minutes.')+
  form('reset',field('email','College email','email')+field('code','Recovery code')+field('password','New password','password','','required minlength="10" maxlength="128" autocomplete="new-password"')+submit('Reset and sign in'))+A('signin','Back to sign in','ArrowLeft','link'))+'</div>';
 }
+function apply(){
+ return '<div class="narrow">'+panel('<h1>Request an invite</h1><p>Enter your college email. Your campus coordinator reviews requests and sends an invitation directly to that address.</p>'+
+ form('apply',field('email','College email','email','','required autocomplete="email" maxlength="180"')+submit('Request invite','Send'))+A('join','I already have a code','','link'))+'</div>';
+}
+function owner(){
+ return '<div class="narrow">'+panel('<h1>Coordinator access</h1><p>Review membership requests, manage listings and respond to support cases.</p>'+B('owner','Open dashboard','ShieldCheck','button primary')+A('signin','Back to student login','','link'))+'</div>';
+}
+function unauthorized(){
+ return '<div class="narrow">'+panel('<h1>Owner access required</h1><p>Use the account that owns this campus, or sign in as a student.</p><a class="button" href="/coordinator-exit">Switch account</a>'+A('signin','Student login','','link'))+'</div>';
+}
 function auth(join){
  const heading=join?'Join BorrowBox':'Welcome back';
  return `<div class="auth"><div class="auth-art"><h2>One campus,<br><em>more to share.</em></h2></div><div class="auth-form">
  <h1>${heading}</h1><p>${esc(d.campus)} · ${d.demo?'Private practice space':'Invite-only exchange'}</p>
+ ${d.hosted&&join?A('apply','Need a code? Request an invite','Mail','link request-invite'):''}
+ ${d.hosted&&!join&&redirect?hint('Sign in to view campus listings and continue.','LockKeyhole'):''}
  ${form(join?'register':'login',
  (join?field('name','Display name','text','','required minlength="2" maxlength="45"'):'')+
  field('email','College email','email','','required autocomplete="email"')+
@@ -140,6 +159,7 @@ function auth(join){
  submit(join?'Create account':'Sign in'))}
  ${A(join?'signin':'join',join?'Already a member? Sign in':'New to BorrowBox? Create account','','link')}
  ${!join&&!d.demo?A('recovery','Forgot password?','','link'):''}
+ ${d.hosted&&!join?'<a href="/coordinator" class="link coordinator">Coordinator sign-in</a>':''}
  ${d.demo?`<div class="samples"><strong>Try the sample campus</strong><p>Use a second browser profile to test both sides.</p><div class="inline">${B('sample:student','Student')+B('sample:owner','Owner')+B('sample:moderator','Admin')}</div></div>`:''}
  </div></div>`;
 }
@@ -491,12 +511,18 @@ function caseCard(c,admin){
  (c.photo?`<img class="wide" src="${esc(c.photo)}" alt="Evidence">`:'')+
  (c.reply?hint('Response · '+esc(c.reply)):admin?form('resolve:'+c.id,area('reply','Decision & reason','','required minlength="5" maxlength="700"')+submit('Resolve case','Check')):''));
 }
+function pendingStudents(){
+ if(!d.hosted)return '';
+ return panel('<h2>Invite requests</h2><p>Confirm membership before sending a code to a college address.</p>'+
+  (d.applications.map((r,n)=>row(I('UserRound'),esc(r.email),date(r.created),'<div class="inline wrap">'+B('prepareInvite:'+n,'Review')+B('dismiss:'+n,'Dismiss','','button danger')+'</div>')).join('')||'<small>No pending requests</small>'))+
+  panel('<h2>Student recovery</h2><p>Verify the student first. Send the code only to their registered address.</p>'+form('recover',field('email','College email','email')+submit('Issue recovery code','LockKeyhole')));
+}
 function admin(){
  if(!me.admin)return missing();
  const tab=args[0]||'cases';
  const views={
  cases:()=>d.cases.map(c=>caseCard(c,true)).join('')||empty('No cases','All caught up.'),
- students:()=>(d.demo?hint('Student invites are available in private campus mode.'):panel('<h2>Invite a student</h2>'+form('invite',field('email','Verified college address','email')+submit('Create invite code','UserPlus'))))+
+ students:()=>pendingStudents()+(d.demo?hint('Student invites are available in private campus mode.'):panel('<h2>Invite a student</h2>'+form('invite',field('email','Verified college address','email')+submit('Create invite code','UserPlus'))))+
  panel(d.members.map(m=>row(avatar(m),esc(m.name),'Member #'+m.id+' · '+m.completed+' exchanges',m.admin?badge('Admin'):B('mod:restrict:'+m.id,m.suspended?'Restore':'Restrict'))).join('')),
  listings:()=>panel(d.items.map(i=>row(thumb(i),A('item/'+i.id,esc(i.title),'','link'),esc(i.status),['live','paused','blocked'].includes(i.status)?B('mod:block:'+i.id,i.status==='blocked'?'Release':'Block'):'')).join('')||'<p>No listings</p>'),
  audit:()=>panel(d.audit.map(a=>row(I('History'),esc(a.action),'By '+esc(user(a.actor).name)+' · '+date(a.created))).join('')||'<p>No recent actions</p>')
@@ -508,7 +534,7 @@ function admin(){
 
 function info(){
  const data=[
- ['Join your campus','Use an invitation sent by the coordinator to your college email. Sample accounts are separate from the private campus.'],
+ ['Join your campus','Use an invitation sent by the coordinator to your college email. Only members can view listings and messages.'],
  ['Find what you need','Browse listings, compare prices or request a project kit. An owner must approve each booking.'],
  ['Meet in a public place','Check the condition, price and accessories together. Keep your home address and identification documents private.'],
  ['Confirm pickup','Settle directly with the owner. The borrower shows the short-lived code and the owner enters or scans it while both are present.'],
@@ -520,14 +546,15 @@ function info(){
  panel('<img src="/media/13.webp" alt="Campus" class="wide">'+A(me?'explore':'join',me?'Explore listings':'Join campus','ArrowRight','button primary')));
 }
 const missing=()=>empty('Page unavailable','This link may have expired.',A(me?'home':'welcome','Back home','House'));
-const views={welcome,recovery,signin:()=>auth(false),join:()=>auth(true),home,explore:()=>explore(false),saved:()=>explore(true),item:detail,list:listing,order:booking,activity,profile,account,notifications,inbox,chat,kit,compare,relay,urgent,insights,help,admin,how:info,safety:info,faq:info};
+const views={welcome,recovery,apply,owner,unauthorized,signin:()=>auth(false),join:()=>auth(true),home,explore:()=>explore(false),saved:()=>explore(true),item:detail,list:listing,order:booking,activity,profile,account,notifications,inbox,chat,kit,compare,relay,urgent,insights,help,admin,how:info,safety:info,faq:info};
 function render(reset=true){
  let path;try{path=location.hash.slice(1).split('/').map(decodeURIComponent)}catch{path=['404']}
  route=path.shift()||(me?'home':'welcome');args=path;
- if(!me&&!['welcome','signin','join','recovery','how','faq','safety','compare',...(d.demo?['explore','item']:[])].includes(route)){
+ if(!me&&!['welcome','signin','join','recovery','how','faq','safety','compare',...(d.hosted?['owner','apply','unauthorized']:[]),...(d.demo?['explore','item']:[])].includes(route)){
   redirect=location.hash.slice(1);route='signin';
  }
- if(me&&['signin','join','recovery','welcome'].includes(route))route='home';
+ if(me&&['signin','join','recovery','welcome','apply','owner'].includes(route))route=route==='owner'&&me.admin?'admin':'home';
+ if(!d.hosted&&['owner','apply','unauthorized'].includes(route))route='404';
  document.body.className=route+(me?' logged':'');
  const y=scrollY;
  root.innerHTML=nav()+`<main class="${route==='welcome'?'landing':''}">${Object.hasOwn(views,route)?views[route]():missing()}</main>`+dock()+
@@ -564,7 +591,15 @@ async function click(action){
   case 'more':more();break;
   case 'filters':openModal('Filters',$('.filters').innerHTML);break;
   case 'save':if(ensure())await change('save',{id,on:!d.saved.includes(id)},null,d.saved.includes(id)?'Removed from saved':'Saved');break;
+  case 'owner':await change('owner',{},'admin/students');break;
+  case 'prepareInvite':{
+   const addr=d.applications[id].email;
+   openModal('Review membership',form('invite',hint('Confirm this student belongs to your campus.')+field('email','College address','email',addr,'required readonly')+submit('Create invite code','UserPlus')));
+   break;
+  }
+  case 'dismiss':await change('dismiss',{email:d.applications[id].email},null,'Request dismissed.');break;
   case 'sample':case 'logout':{
+   if(op==='logout'&&d.hosted&&me.admin){await call('logout',{});location.replace('/coordinator-exit');break}
    const to=op==='logout'?'welcome':redirect||'home';redirect='';
    await change(op,{role:a},to);break;
   }
@@ -602,10 +637,18 @@ async function submitForm(f){
  const [op,a,b]=f.dataset.form.split(':'),id=+a,p=Object.fromEntries(new FormData(f));
  switch(op){
   case 'search':case 'filters':filterResults(p);break;
-  case 'invite':{
-   const {code}=await call('invite',p);
-   openModal('Campus invite',hint('Send this code privately to '+esc(p.email)+'. It expires in 24 hours. No automatic email is sent.')+'<p class="invite-code">'+esc(code)+'</p>');
-   f.reset();break;
+  case 'apply':{
+   await call('apply',p);
+   f.reset();
+   openModal('Request received',hint('If this address is eligible, your coordinator can send an invite after review.')+A('join','Enter an invite code','Mail','button primary'));break;
+  }
+  case 'recover':case 'invite':{
+   const {code}=await call(op,p);
+   f.reset();close();
+   const reset=op==='recover';
+   openModal(reset?'Recovery code':'Campus invite',hint('Send this code privately to '+esc(p.email)+'. It expires in '+(reset?'15 minutes':'24 hours')+'. No automatic email is sent.')+'<p class="invite-code">'+esc(code)+'</p>');
+   if(!reset){await sync();render(false)}
+   break;
   }
   case 'reset':case 'register':case 'login':{
    const to=redirect||'home';await change(op,p,to);redirect='';break;
@@ -674,7 +717,8 @@ async function poll(){
  if(!me||document.hidden||modal.open||Date.now()-lastPoll<3000||!navigator.onLine||$('[data-busy]'))return;
  const old=d;
  try{
-  const next=await call('state');
+  const next=await call(d.hosted?'state?revision='+d.revision+'&viewer='+me.id:'state');
+  if(next.unchanged){lastPoll=Date.now();return}
   if(old!==d||modal.open||$('[data-busy]'))return;
   d=next;me=d.me;lastPoll=Date.now();
   if(!me||me.id!==old.me?.id){redirect='';go(me?'home':'signin');return}
@@ -684,11 +728,11 @@ async function poll(){
     const box=$('#messages');box.innerHTML=messageList();box.scrollTop=box.scrollHeight;
     await call('read',{item:+args[0],from:+args[1]});
   }
-  if(!document.activeElement?.matches('input,textarea,select')&&['activity','order','home','inbox','notifications','admin','relay','explore'].includes(route)&&['orders','items','notices','messages','cases','slots'].some(changed))render(false);
+  if(!document.activeElement?.matches('input,textarea,select')&&['activity','order','home','inbox','notifications','admin','relay','explore'].includes(route)&&['orders','items','notices','messages','cases','slots','applications','needs','offers'].some(changed))render(false);
   else if($('.account')&&(changed('notices')||changed('messages')))$('header').outerHTML=nav();
  }catch{}
 }
-setInterval(poll,5000);setInterval(countdown,1000);
+setInterval(poll,7000);setInterval(countdown,1000);
 if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
 async function start(){
  try{await sync()}catch{root.innerHTML=empty('Unable to connect','Check your network and reopen BorrowBox.',B('retry','Try again','RefreshCw'),'WifiOff');$('[data-do=retry]').onclick=()=>location.reload();return}

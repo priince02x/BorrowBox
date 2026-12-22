@@ -275,3 +275,4 @@ progress{width:100%;height:11px;accent-color:var(--blue)}
 
 .button.wrap-label{white-space:normal;overflow-wrap:anywhere}
 .invite-code{padding:20px 0;font-weight:700;font-size:20px;user-select:all;text-align:center;color:var(--ink)}
+.auth-form .request-invite{margin:0 0 20px;justify-content:flex-start}.auth-form .coordinator{color:var(--muted)}dialog>.hint+.button{margin-top:18px}header .brand{flex-shrink:0}
