@@ -1,0 +1,11 @@
+/data/
+/sample-data/
+/node_modules/
+*.sqlite*
+*.db*
+.env*
+*.log
+.DS_Store
+/test-results/
+*.bundle
+*.zip
