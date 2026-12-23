@@ -12,6 +12,7 @@ async function authenticate(action,b,device,old){
  }else{
    const email=cleanEmail(b.email);
    check(typeof b.password==='string'&&b.password.length>=10&&b.password.length<=128,'Use 10–128 characters for the password.');
+   if(action==='register'||action==='reset')check(/\p{Lu}/u.test(b.password)&&/\p{Ll}/u.test(b.password)&&/\p{Nd}/u.test(b.password)&&/[\p{P}\p{S}]/u.test(b.password),'Include uppercase and lowercase letters, a digit and a special character.');
    if(action==='reset'){
      check(!demo,'Use your private campus account.',403);
      const salt=token();

@@ -27,6 +27,14 @@ function cleanEmail(value){
  check(/^[^\s@]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(email),'Enter a valid email.');
  return email;
 }
+// A campus key is derived on the server. Never take a tenant key from a client.
+function campusName(value){
+ const name=str(value,3,120).normalize('NFKC').replace(/\s+/g,' ').trim();
+ check(/^[\p{L}\p{M}\p{N} &.,'’()/-]+$/u.test(name)&&/\p{L}/u.test(name),'Enter the full college name shown on your ID.');
+ const key=name.toLowerCase().replace(/[.,’']/g,'').replace(/[\s/-]+/g,' ').trim();
+ check(key.length>=3&&key.length<=120,'Enter your full college name.');
+ return key==='tmsl'||key==='techno main salt lake'?{label:'Techno Main Salt Lake',key:'techno main salt lake'}:{label:name,key};
+}
 function campusContext(env){
  const db=env.DB;
  const prepare=(sql,...args)=>args.length?db.prepare(sql).bind(...args):db.prepare(sql);
@@ -81,6 +89,6 @@ function campusContext(env){
  }
  return {prepare,one,all,batch,run,readRevision,commit,issue,rate,str,num,cleanEmail,check,hash,token,randomInt,
   sidForCode:(o,code)=>[env.CREDENTIAL_PEPPER,o.id,o.status,code].join('|'),
-  campus:env.CAMPUS_NAME||'Techno Main Salt Lake'};
+  campusName,legacy:campusName(env.CAMPUS_NAME||'Techno Main Salt Lake')};
 }
 export {campusContext,check,str,cleanEmail,token,hash,utf8,hex};

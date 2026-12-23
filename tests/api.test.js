@@ -40,7 +40,7 @@ test('private campus requires single-use email invite and credentials',async t=>
  const {account,env}=await server(t,false),a=await account();
  assert.equal((await a('state')).items.length,0);
  await a('sample',{role:'moderator'},403);
- const email='test@campus.example',p={name:'Test user',email,password:'a test password'};
+ const email='test@campus.example',p={name:'Test user',email,password:'A test password-5!'};
  await a('register',p,403);
  const code=execFileSync(process.execPath,['src/invite.js',email,'--admin'],{env}).toString().trim().split('\n').pop();
  await a('register',{...p,code,email:'x@campus.example'},403);
@@ -129,7 +129,7 @@ test('private photos, edit permissions, publication and archiving',async t=>{
 });
 test('free loan, disputed return, resolution and evidence access',async t=>{
  const {account}=await server(t),s=await account('student'),o=await account('owner'),m=await account('moderator'),newcomer=await account();
- await newcomer('register',{name:'Another member',email:'third@campus.example',password:'a long password'});
+ await newcomer('register',{name:'Another member',email:'third@campus.example',password:'A long password-5!'});
  const ask=booking(4,'free');ask.end=ask.start+86400000;
  const {id}=await s('request',ask);
  assert.equal((await o('state')).orders[0].fee,0);
@@ -170,7 +170,7 @@ test('handover code attempt limit, regeneration and cancellation',async t=>{
 });
 test('private database persists through restart and cannot open in sample mode',async t=>{
  const {account,env}=await server(t,false),s=await account();
- const email='invite@campus.example',args={name:'Member',email,password:'secure campus password'};
+ const email='invite@campus.example',args={name:'Member',email,password:'Secure campus password-5!'};
  const code=execFileSync(process.execPath,['src/invite.js',email],{env}).toString().trim().split('\n').pop();
  await s('register',{...args,code});
  const {url}=await s('photo',jpeg);
@@ -201,13 +201,13 @@ test('replacing a cancelled kit part keeps other approvals and checks the new to
 test('student invites, no privilege escalation, single-use recovery and session invalidation',async t=>{
  const {account,env}=await server(t,false),admin=await account(),s=await account(),browser=await account();
  const cli=(email,flag)=>execFileSync(process.execPath,['src/invite.js',email,flag],{env}).toString().trim().split('\n').pop();
- const creator='coordinator@school.test',email='student@school.test',password='original password';
+ const creator='coordinator@school.test',email='student@school.test',password='Original password-5!';
  await admin('register',{name:'Coordinator',email:creator,password,code:cli(creator,'--admin')});
  const invitation=await admin('invite',{email,admin:true});
  await s('register',{name:'Student',email,password,code:invitation.code});
  assert.equal((await s('state')).me.admin,0);
  await s('invite',{email:'wrong@school.test'},403);
- const reset={email,password:'changed long password',code:cli(email,'--reset')};
+ const reset={email,password:'Changed long password-5!',code:cli(email,'--reset')};
  await browser('reset',reset);assert.equal((await s('state')).me,null);
  await s('reset',reset,403);await s('login',{email,password},401);
  await s('login',reset);assert.equal((await s('state')).me.email,email);

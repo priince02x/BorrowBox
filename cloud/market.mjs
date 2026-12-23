@@ -1,10 +1,10 @@
 // The hosted backend uses the same campus rules as the single-server edition.
 // A request buffers writes, then commits them in one revision-checked database batch.
 export function marketplace(ctx, QRCode) {
- const {one,all,run,str,num,token,hash,check,issue,cleanEmail,randomInt,sidForCode,campus}=ctx;
+ const {one,all,run,str,num,token,hash,check,issue,cleanEmail,randomInt,sidForCode,legacy}=ctx;
 const day=86400000, hour=3600000;
 const live="('approved','active','disputed')";
-const role=async (uid)=>await one('SELECT id,name,email,admin,joined,about,alerts,verification,review_note,flagged,flag_note,branch,grad,phone,(totp IS NOT NULL) AS mfa FROM users WHERE id=? AND suspended=0',uid);
+const role=async (uid)=>await one('SELECT id,name,email,admin,joined,about,alerts,verification,review_note,flagged,flag_note,branch,grad,college,campus_key,phone,(totp IS NOT NULL) AS mfa FROM users WHERE id=? AND suspended=0',uid);
 function signal(uid,text,link){
  run('INSERT INTO notices(user,text,link,created) VALUES(?,?,?,?)',uid,text,link,Date.now());
 }
@@ -12,9 +12,17 @@ function log(uid,text){
  run('INSERT INTO audit(actor,action,created) VALUES(?,?,?)',uid,text,Date.now());
 }
 const trusted=m=>m&&!m.flagged&&(m.admin||m.verification==='verified');
+// The marketplace instance is request-scoped. Only admin moderation may cross campuses.
+let viewer;
+const campusOf=m=>m?.campus_key||legacy.key;
+const sameCampus=m=>m&&campusOf(m)===campusOf(viewer);
 async function itemOf(id){
  const row=await one('SELECT * FROM items WHERE id=?',num(id));
  check(row,'Listing unavailable',404);
+ if(viewer&&!viewer.moderating){
+  const owner=await one('SELECT campus_key FROM users WHERE id=?',row.owner);
+  check(sameCampus(owner),'Listing unavailable',404);
+ }
  return {...row,photos:JSON.parse(row.photos)};
 }
 async function uploaded(uid,p,purpose='listing'){
@@ -125,7 +133,8 @@ async function change(uid,b){
 }
 async function sendMessage(uid,b){
  const i=await itemOf(b.item),to=num(b.to);
- check(to!==uid && trusted(await role(to)) && (i.owner===uid||i.owner===to),'Invalid recipient.');
+ const recipient=await role(to);
+ check(to!==uid && sameCampus(recipient)&&trusted(recipient) && (i.owner===uid||i.owner===to),'Invalid recipient.');
  if(uid===i.owner)check(await one('SELECT id FROM messages WHERE item=? AND sender=? AND recipient=?',i.id,to,uid)||await one('SELECT id FROM orders WHERE item=? AND guest=?',i.id,to),'This conversation has not started.');
  run('INSERT INTO messages(sender,recipient,item,body,created) VALUES(?,?,?,?,?)',uid,to,i.id,str(b.body,1,1000),Date.now());
  return {};
@@ -204,6 +213,7 @@ async function action(uid,method,b,sid){
 
   const me=await role(uid);
   check(me,'Sign in to continue.',401);
+  viewer={...me,moderating:me.admin&&method==='admin'};
   const now=Date.now();
   if(!trusted(me)){
    const existing=method==='change'&&(b.op==='cancel'||((await orderOf(b.id,uid)).status==='active'&&['code','confirm'].includes(b.op)));
@@ -212,7 +222,7 @@ async function action(uid,method,b,sid){
   switch(method){
    case 'report':{
     const person=await role(num(b.id));
-    check(person&&!person.admin&&person.id!==uid,'Select another student.');
+    check(sameCampus(person)&&!person.admin&&person.id!==uid,'Select another student.');
     check(!await one("SELECT id FROM reports WHERE reporter=? AND target=? AND status='open'",uid,person.id),'Your report is already under review.',409);
     const photo=b.photo?await uploaded(uid,b.photo,'evidence'):'';
     run('INSERT INTO reports(reporter,target,reason,details,evidence,created) VALUES(?,?,?,?,?,?)',uid,person.id,str(b.reason,3,55),str(b.details,8,800),photo,now);
@@ -264,7 +274,7 @@ async function action(uid,method,b,sid){
    }
    case 'offer':{
     const i=await itemOf(b.item), n=await one('SELECT * FROM needs WHERE id=?',num(b.need));
-    check(n&&n.user!==uid&&i.owner===uid&&i.status==='live'&&n.status==='open'&&n.deadline>now&&i.mode!=='sell'&&n.budget>=i.price,'Offer does not match this request.');
+    check(n&&sameCampus(await role(n.user))&&n.user!==uid&&i.owner===uid&&i.status==='live'&&n.status==='open'&&n.deadline>now&&i.mode!=='sell'&&n.budget>=i.price,'Offer does not match this request.');
     check(!await one('SELECT 1 FROM offers WHERE need=? AND item=?',n.id,i.id),'Already offered.');
     run('INSERT INTO offers(need,owner,item) VALUES(?,?,?)',n.id,uid,i.id);
     signal(n.user,'New offer · '+n.title,'urgent');break;
@@ -319,6 +329,8 @@ async function action(uid,method,b,sid){
 async function state(uid){
  const me=uid?await role(uid):null,admin=!!me?.admin;
  const now=Date.now();
+ const scope=campusOf(me);
+ const campus=admin?'All campuses':me?(me.college||legacy.label):'Campus marketplace';
  const out={hosted:true,demo:false,campus,domain:'',me:me||null,items:[],members:[],orders:[],messages:[],notices:[],saved:[],reviews:[],needs:[],offers:[],cases:[],slots:[],audit:[],sessions:[],reports:[],pending:[]};
  if(!me)return out;
  const fields=[],statements=[];
@@ -327,24 +339,24 @@ async function state(uid){
   statements.push(ctx.prepare(sql,...args));
  }
  select('items',`SELECT i.* FROM items i JOIN users u ON i.owner=u.id WHERE
- (i.status='live' AND u.suspended=0) OR ? OR i.owner=? OR i.id IN (
- SELECT item FROM orders WHERE owner=? OR guest=? UNION SELECT item FROM messages WHERE sender=? OR recipient=?)
- ORDER BY i.created DESC`,+admin,uid||0,uid||0,uid||0,uid||0,uid||0);
- select('members',`SELECT id,name,joined,about,admin,suspended,branch,grad,flagged,verification,
+ ? OR (COALESCE(u.campus_key,?)=? AND ((i.status='live' AND u.suspended=0) OR i.owner=? OR i.id IN (
+ SELECT item FROM orders WHERE owner=? OR guest=? UNION SELECT item FROM messages WHERE sender=? OR recipient=?)))
+ ORDER BY i.created DESC`,+admin,legacy.key,scope,uid||0,uid||0,uid||0,uid||0,uid||0);
+ select('members',`SELECT id,name,joined,about,admin,suspended,branch,grad,flagged,verification,COALESCE(college,?) AS college,
  (SELECT count(*) FROM orders o WHERE o.status='completed' AND (o.guest=u.id OR o.owner=u.id)) AS completed,
  (SELECT count(*) FROM orders o WHERE o.guest=u.id AND returned<=o.end) AS ontime,
  (SELECT count(*) FROM orders o WHERE o.guest=u.id AND returned IS NOT NULL) AS returns
- FROM users u`);
- select('reviews','SELECT author,target,rating,text,created,CASE WHEN author=? THEN booking END AS booking FROM reviews ORDER BY created DESC',uid);
- select('slots',`SELECT item,start,end,status,mode FROM orders WHERE status IN ${live} ORDER BY start`);
+ FROM users u WHERE ? OR COALESCE(u.campus_key,?)=?`,legacy.label,+admin,legacy.key,scope);
+ select('reviews','SELECT author,target,rating,text,created,CASE WHEN author=? THEN booking END AS booking FROM reviews WHERE ? OR target IN (SELECT id FROM users WHERE COALESCE(campus_key,?)=?) ORDER BY created DESC',uid,+admin,legacy.key,scope);
+ select('slots',`SELECT item,start,end,status,mode FROM orders WHERE status IN ${live} AND (? OR owner IN (SELECT id FROM users WHERE COALESCE(campus_key,?)=?)) ORDER BY start`,+admin,legacy.key,scope);
 
- select('saved','SELECT item FROM saves WHERE user=?',uid);
+ select('saved','SELECT s.item FROM saves s JOIN items i ON s.item=i.id JOIN users u ON u.id=i.owner WHERE s.user=? AND COALESCE(u.campus_key,?)=?',uid,legacy.key,scope);
  select('orders',`SELECT id,item,owner,guest,start,end,mode,spot,fee,deposit,status,comment,created,updated,kit,picked,returned,before,after,counter,resolution,
  CASE WHEN guest=? THEN (SELECT replacement FROM replacements WHERE previous=orders.id) END AS replacement
  FROM orders WHERE owner=? OR guest=? ORDER BY updated DESC`,uid,uid,uid);
  select('messages','SELECT * FROM messages WHERE sender=? OR recipient=? ORDER BY id DESC LIMIT 1000',uid,uid);
  select('notices','SELECT * FROM notices WHERE user=? ORDER BY id DESC LIMIT 80',uid);
- select('needs',"SELECT * FROM needs WHERE (status='open' AND deadline>?) OR user=? ORDER BY id DESC",now,uid);
+ select('needs',"SELECT * FROM needs WHERE ((status='open' AND deadline>?) OR user=?) AND (? OR user IN (SELECT id FROM users WHERE COALESCE(campus_key,?)=?)) ORDER BY id DESC",now,uid,+admin,legacy.key,scope);
  select('offers','SELECT * FROM offers WHERE owner=? OR need IN (SELECT id FROM needs WHERE user=?)',uid,uid);
  select('cases','SELECT * FROM cases WHERE user=? OR ? ORDER BY updated DESC',uid,+admin);
  select('sessions','SELECT device,expires FROM sessions WHERE user=? AND expires>?',uid,now);
@@ -363,6 +375,7 @@ async function state(uid){
   i.photos=JSON.parse(i.photos);
   if(blocked.has(i.owner)&&i.status==='live')i.status='paused';
  });
+ if(admin)out.members.forEach(m=>{if(m.admin)m.college='All campuses'});
  if(!admin)out.members.forEach(m=>delete m.suspended);
  out.saved=out.saved.map(r=>r.item);
  out.messages.reverse();

@@ -91,7 +91,7 @@ async function call(method,data,blob=false){
   opts.credentials='omit';
   if(session)opts.headers={...opts.headers,'X-Campus-Session':session};
  }
- if(remote&&!session&&method==='state')return {hosted:true,me:null,items:[],members:[],orders:[],notices:[],messages:[],saved:[],campus:'Techno Main Salt Lake'};
+ if(remote&&!session&&method==='state')return {hosted:true,me:null,items:[],members:[],orders:[],notices:[],messages:[],saved:[],campus:'Campus marketplace'};
  const res=await fetch(remote+'/api/'+method,opts);
  const result=await res.json();
  if(!res.ok){
@@ -132,7 +132,7 @@ function nav(){
  let chats=d.messages.filter(m=>m.recipient===me?.id&&!m.seen).length;
  const links=me?[['home','Home'],['explore','Explore'],['kit','Smart Kit'],['activity','Activity']]:[['explore','Marketplace'],['how','How it works'],['kit','Smart Kit'],['compare','Rent or buy?'],['safety','Safety']];
  return `<header><div class="bar">${brand()}<nav>${navLinks(links)}${me?B('more','More '+I('ChevronDown',14),'','navmore'):''}</nav>
- <div class="inline account">${me?`${A('list','List an item','Plus','button primary desktop')}${A('inbox',chats?'<i></i>':'','MessageCircle','icon msg')}${A('notifications',unread?'<i></i>':'','Bell','icon bell')}${A('account',avatar(),'','userlink')}`:
+ <div class="inline account">${themeButton()}${me?`${A('list','List an item','Plus','button primary desktop')}${A('inbox',chats?'<i></i>':'','MessageCircle','icon msg')}${A('notifications',unread?'<i></i>':'','Bell','icon bell')}${A('account',avatar(),'','userlink')}`:
  `${A('signin','Log in','','button plain')}${A('join','Join campus '+I('ArrowUpRight',18),'','button primary desktop')}${ico('more','Open menu','Menu','icon mobile')}`}</div></div></header>`;
 }
 function dock(){
@@ -175,7 +175,72 @@ function home(){
 
 
 
-const passField=(name='password',title='Password',newPass=false,min=10)=>field(name,title,'password','',`required maxlength="128" minlength="${min}" autocomplete="${newPass?'new-password':'current-password'}" placeholder="At least ${min} characters"`);
+
+function themeButton(){
+ const text=document.documentElement?.dataset.theme==='dark'?'Switch to light mode':'Switch to dark mode';
+ return `<button type="button" class="icon theme-switch" aria-label="${text}" title="${text}">
+ <svg class="night" aria-hidden="true" viewBox="0 0 24 24"><path d="M21 14A9.4 9.4 0 0 1 10 3a9.3 9.3 0 1 0 11 11Z"/><path d="M17 3v5m-2.5-2.5h5"/></svg>
+ <svg class="day" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg></button>`;
+}
+const passwordRules=min=>[
+ [min+'+ characters',s=>s.length>=min&&s.length<=128],
+ ['Uppercase (A–Z)',s=>/\p{Lu}/u.test(s)],
+ ['Lowercase (a–z)',s=>/\p{Ll}/u.test(s)],
+ ['Number (0–9)',s=>/\p{Nd}/u.test(s)],
+ ['Special character (! @ #)',s=>/[\p{P}\p{S}]/u.test(s)]
+];
+const peeker=`<svg class="peek-art" viewBox="0 0 36 26" aria-hidden="true">
+ <g class="eyes-open"><ellipse cx="10" cy="13" rx="7" ry="10"/><ellipse cx="25" cy="13" rx="7" ry="10"/>
+ <g class="pupils"><ellipse cx="8" cy="14" rx="3.7" ry="5.2"/><ellipse cx="23" cy="14" rx="3.7" ry="5.2"/>
+ <circle cx="9" cy="12" r="1.3"/><circle cx="24" cy="12" r="1.3"/></g></g>
+ <g class="eyes-shut"><path d="M3 11q6.5 8 13 0m4 0q6.5 8 13 0M5 13l-2 3m7-1v3m5-5 2 3m5-3-2 3m7-1v3m4-5 2 3"/></g></svg>`;
+function passField(name='password',title='Password',newPass=false,min=10){
+ const policy=newPass&&name==='password',id='bb-'+name;
+ const hint=policy?`<ul id="pw-rules" class="pw-rules" aria-label="Password requirements">${passwordRules(min).map(([text])=>'<li><span aria-hidden="true">○</span>'+text+'</li>').join('')}</ul><span class="sr-only" role="status" data-progress></span>`:'';
+ const label='Show '+title.toLowerCase();
+ return `<div class="password-field"><label for="${id}">${title}</label>
+ <div class="pass-wrap"><input id="${id}" name="${name}" type="password" required maxlength="128" ${min?'minlength="'+min+'"':''} autocomplete="${newPass?'new-password':'current-password'}" ${policy?'aria-describedby="pw-rules" data-policy':''} placeholder="${policy?'At least '+min+' characters':'Enter '+title.toLowerCase()}">
+ <button type="button" class="peek" aria-label="${label}" title="${label}" data-title="${title.toLowerCase()}" aria-controls="${id}" aria-pressed="false">${peeker}</button></div>
+ ${hint}${name==='confirm'?'<small class="pw-match" aria-live="polite" hidden></small>':''}</div>`;
+}
+function refreshRules(form){
+ const input=form?.querySelector('[data-policy]');
+ if(!input)return true;
+ const pass=input.value,confirm=form.elements.confirm;
+ const rules=passwordRules(input.minLength),items=form.querySelectorAll('.pw-rules li');
+ let count=0;
+ rules.forEach(([,test],index)=>{
+  const yes=test(pass),item=items[index];
+  if(yes)count++;
+  item.classList.toggle('met',yes);
+  item.firstElementChild.textContent=yes?'✓':'○';
+ });
+ const valid=count===rules.length,match=pass===confirm.value;
+ const progress=form.querySelector('[data-progress]');
+ const text=count+' of '+rules.length+' password requirements met';
+ if(progress.textContent!==text)progress.textContent=text;
+ input.setCustomValidity(valid?'':'Complete the password checklist.');
+ confirm.setCustomValidity(match?'':'Passwords do not match.');
+ const matchLabel=form.querySelector('.pw-match');
+ matchLabel.hidden=!confirm.value;
+ matchLabel.classList.toggle('met',match);
+ matchLabel.textContent=match?'✓ Passwords match':'Passwords do not match';
+ return valid&&match;
+}
+function revealPassword(button,visible){
+ const input=button.previousElementSibling;
+ const start=input.selectionStart,end=input.selectionEnd;
+ input.type=visible?'text':'password';
+ const label=(visible?'Hide ':'Show ')+button.dataset.title;
+ button.title=label;
+ button.setAttribute('aria-label',label);
+ button.setAttribute('aria-pressed',String(visible));
+ if(start!==null)input.setSelectionRange(start,end);
+}
+function concealAll(){
+ $$('.peek[aria-pressed=true]').forEach(b=>revealPassword(b,false));
+}
+
 const mail=(value='')=>field('email','Email address','email',value,'required autocomplete="email" maxlength="180" placeholder="Personal or college email"');
 const phone=(value='')=>field('phone','Mobile number (+91)','tel',value,'required autocomplete="tel" inputmode="tel" maxlength="20" placeholder="10-digit mobile number"');
 const otp=(optional=false)=>field('otp','Authenticator code'+(optional?' (if enabled)':''),'text','',(optional?'':'required ')+'inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="6 digits"');
@@ -198,7 +263,7 @@ function recovery(){
 function schoolFields(m={}){
  const year=new Date().getFullYear();
  return field('name','Full name on ID','text',m.name,'required minlength="2" maxlength="65" autocomplete="name"')+
- field('campus','College','text',d.campus,'readonly')+
+ field('campus','College name','text',m.college||'','required minlength="3" maxlength="120" autocomplete="off" placeholder="Full college name as shown on your ID"')+'<small class="college-help">Include your campus or branch location for colleges with multiple campuses.</small>'+
  field('branch','Department or branch','text',m.branch,'required minlength="2" maxlength="55" placeholder="e.g. Computer Science"')+
  '<div class="twocol">'+field('grad','Graduation year','number',m.grad,`required min="${year}" max="${year+8}" placeholder="2029"`)+field('number','Student ID number','text','','required minlength="3" maxlength="48"')+'</div>';
 }
@@ -216,11 +281,19 @@ function joinForm(){
 }
 function step(to){
  const stages=$$('.stage');
- if(to>0&&!Array.from(stages[to-1].querySelectorAll('input')).every(el=>el.reportValidity()))return;
- if(to===1){
+ if(to===2&&!stages[1].hidden){
+  const field=stages[1].querySelector('[name=campus]');
+  field.value=field.value.trim().replace(/\s+/g,' ');
+ }
+ if(to===1&&!stages[0].hidden)refreshRules($('[data-form=register]'));
+ if(to>0&&!stages[to-1].hidden&&!Array.from(stages[to-1].querySelectorAll('input')).every(el=>el.reportValidity()))return;
+ if(to===1&&!stages[0].hidden){
   const f=$('[data-form=register]').elements;
+  const number=f.phone.value.trim().replace(/[- ()]/g,'').replace(/^(\+91|91(?=\d{10}$))/,'');
+  if(!/^[6-9]\d{9}$/.test(number)){f.phone.focus();throw Error('Enter a valid 10-digit Indian mobile number.')}
   if(f.password.value!==f.confirm.value)throw Error('Passwords do not match.');
  }
+ concealAll();
  stages.forEach((el,i)=>el.hidden=i!==to);
  $('.onboarding').dataset.step=String(to);
  $('.auth-form h1').scrollIntoView({block:'nearest'});
@@ -229,9 +302,9 @@ function auth(join=false,admin=false,setup=false){
  const title=setup?'Set up admin access':admin?'Admin login':join?'Join BorrowBox':'Welcome back';
  const formBody=join?joinForm():setup?form('setup',mail()+passField('temporary','Temporary password')+newPass(12)+submit('Activate admin account','ShieldCheck')):
  form(admin?'adminLogin':'login',(admin?mail():field('email','Email or username','text','','required autocomplete="username" maxlength="180" placeholder="Your email or username"'))+
- (admin?passField()+otp(true):field('password','Password','password','','required autocomplete="current-password" maxlength="128"'))+submit(admin?'Open dashboard':'Sign in','LockKeyhole'));
+ (admin?passField()+otp(true):passField('password','Password',false,0))+submit(admin?'Open dashboard':'Sign in','LockKeyhole'));
  return `<div class="auth"><div class="auth-art"><h2>${admin?'Campus admin<br><em>BorrowBox</em>':'One campus,<br><em>more to share.</em>'}</h2></div><div class="auth-form">
- <h1>${title}</h1><p>${esc(d.campus)}</p>
+ <h1>${title}</h1><p>${admin?'Manage your campus communities.':join?'Create your account to join your college.':'Sign in to your campus marketplace.'}</p>
  ${!admin&&!join&&redirect?hint('Sign in to view your campus marketplace.','LockKeyhole'):''}
  ${formBody}
  ${join?A('signin','Already a member? Sign in','','link'):setup?A('admin','Back to admin login','','link'):A('recovery','Forgot password?','','link')+
@@ -299,7 +372,7 @@ function detail(){
  const own=me?.id===i.owner, sale=i.mode==='sell'||!!i.buy&&args[1]==='sell',p=i.mode==='sell'?i.price:i.buy;
  const slots=d.slots.filter(s=>s.item===i.id);
  const info=`<div class="inline">${badge(esc(i.condition)+' condition')}${badge(esc(i.category),'muted-tag')}${i.relay?badge('Relay enabled','green'):''}</div>
- <h1>${esc(i.title)}</h1><p class="muted">${I('MapPin',17)} ${esc(i.spot)} · ${esc(d.campus)}</p>
+ <h1>${esc(i.title)}</h1><p class="muted">${I('MapPin',17)} ${esc(i.spot)} · ${esc(user(i.owner).college||d.campus)}</p>
  ${i.buy?`<div class="segments">${A('item/'+i.id,'Rent','','tab '+(!sale?'on':''))}${A('item/'+i.id+'/sell','Buy for '+rupee(i.buy),'','tab '+(sale?'on':''))}</div>`:''}
  <div class="heading"><h2 class="rate">${sale?rupee(p):price(i)}</h2>${!sale&&i.mode==='rent'?A('compare/'+i.id,'Compare costs','Scale','link'):''}</div>`;
  let controls;
@@ -500,7 +573,7 @@ function notifications(){
 function profile(){
  const u=user(args[0]);if(!u.id)return missing();
  const reviews=d.reviews.filter(r=>r.target===u.id);
- return header('Member profile',esc(d.campus))+
+ return header('Member profile',esc(u.college||d.campus))+
  split(panel(row(avatar(u),esc(u.name),u.admin?'Campus admin':esc(u.branch||d.campus)+(u.grad?' · '+esc(u.grad):''),u.id===me.id?A('account','Edit','Pencil'):(!u.admin&&trading()&&!d.sample?B('reportMember:'+u.id,'Report','Flag'):''))+
  badgeFor(u)+'<p>'+esc(u.about)+'</p>'+money('Completed exchanges',u.completed)+money('On-time returns',u.returns?u.ontime+' / '+u.returns:'No returns yet')+
  money('Rating',reviews.length?(reviews.reduce((n,r)=>n+r.rating,0)/reviews.length).toFixed(1)+' / 5':'No ratings yet')+
@@ -627,7 +700,7 @@ function dashboard(){
  const stats=[['students','Students',d.members.filter(m=>!m.admin&&m.verification!=='closed').length],['verification','Pending IDs',pending.length],['reports','Open reports',reports.length],['transactions','Active exchanges',d.overview?.[0]?.active||0]];
  const queue=pending.map(doc=>{
   const m=user(doc.user);
-  return row(avatar(m),esc(m.name),esc(m.branch)+' · '+esc(m.grad)+' · '+date(doc.submitted),B('inspect:'+m.id,'Review ID','ShieldCheck','button primary'));
+  return row(avatar(m),esc(m.name),esc(m.college)+' · '+esc(m.branch)+' · '+esc(m.grad)+' · '+date(doc.submitted),B('inspect:'+m.id,'Review ID','ShieldCheck','button primary'));
  }).join('');
  const grouped=[...new Set(reports.map(r=>r.target))].map(id=>({id,list:reports.filter(r=>r.target===id)})).sort((a,b)=>b.list.length-a.list.length);
  const reportList=()=>grouped.map(({id,list})=>{
@@ -642,10 +715,10 @@ function dashboard(){
     panel('<h2>Campus activity</h2>'+money('Campus',esc(d.campus))+money('Live listings',live().length)+money('Total exchanges',d.overview?.[0]?.total||0)+money('Verified students',d.members.filter(m=>!m.admin&&m.verification==='verified').length)+A('account','Admin account & security','Settings'))),
   verification:()=>panel('<h2>Student IDs</h2><p>Compare the name, institution, ID number and validity. Check uncertain cases in person.</p>'+(queue||empty('No pending IDs','New student cards will appear here.'))),
   reports:reportList,
-  students:()=>panel('<h2>Students</h2>'+d.members.filter(m=>!m.admin&&m.verification!=='closed').map(m=>row(avatar(m),A('profile/'+m.id,esc(m.name),'','link'),esc(m.branch||'')+' · #'+m.id,'<div class="inline wrap">'+badgeFor(m)+B((m.flagged?'clear:':'flag:')+m.id,m.flagged?'Restore trading':'Flag')+B('mod:restrict:'+m.id,m.suspended?'Restore account':'Suspend','','button danger')+'</div>')).join(''))+
+  students:()=>panel('<h2>Students</h2>'+d.members.filter(m=>!m.admin&&m.verification!=='closed').map(m=>row(avatar(m),A('profile/'+m.id,esc(m.name),'','link'),esc(m.college||d.campus)+' · '+esc(m.branch||'')+' · #'+m.id,'<div class="inline wrap">'+badgeFor(m)+B((m.flagged?'clear:':'flag:')+m.id,m.flagged?'Restore trading':'Flag')+B('mod:restrict:'+m.id,m.suspended?'Restore account':'Suspend','','button danger')+'</div>')).join(''))+
    panel('<h2>Student recovery</h2><p>Check the student’s identity independently before issuing a reset code. Share it privately with the account holder.</p>'+form('recover',mail()+submit('Issue recovery code','LockKeyhole'))),
   cases:()=>d.cases.map(c=>caseCard(c,true)).join('')||empty('No cases','All caught up.'),
-  listings:()=>panel(d.items.map(i=>row(thumb(i),A('item/'+i.id,esc(i.title),'','link'),esc(i.status),['live','paused','blocked'].includes(i.status)?B('mod:block:'+i.id,i.status==='blocked'?'Release':'Block'):'')).join('')||'<p>No listings yet.</p>'),
+  listings:()=>panel(d.items.map(i=>row(thumb(i),A('item/'+i.id,esc(i.title),'','link'),esc(user(i.owner).college||d.campus)+' · '+esc(i.status),['live','paused','blocked'].includes(i.status)?B('mod:block:'+i.id,i.status==='blocked'?'Release':'Block'):'')).join('')||'<p>No listings yet.</p>'),
   transactions:()=>panel('<h2>Recent exchanges</h2>'+((d.transactions||[]).map(o=>row(I('Package'),esc(item(o.item)?.title||'Item')+' · #'+o.id,esc(user(o.owner).name)+' · '+esc(user(o.guest).name)+' · '+date(o.start),badge(esc(o.status)))).join('')||'<p>No exchanges yet.</p>')),
   audit:()=>panel(d.audit.map(a=>row(I('History'),esc(a.action),'By '+esc(user(a.actor).name)+' · '+date(a.created))).join('')||'<p>No recent actions</p>'),
   security:()=>securityPanel()+A('account','Account & devices','Settings')
@@ -662,7 +735,7 @@ function admin(){
 async function inspectCard(id){
  const doc=await call('admin',{id,op:'card'}),m=user(id);
  openModal('Review student ID','<div class="stack"><img class="id-card" alt="Student ID" src="'+esc(doc.card)+'">'+
- '<h3>'+esc(m.name)+'</h3>'+money('College',esc(d.campus))+money('Student ID',esc(doc.number))+money('Branch',esc(m.branch))+money('Graduation',esc(m.grad))+money('Email',esc(doc.email))+money('Mobile',esc(doc.phone))+
+ '<h3>'+esc(m.name)+'</h3>'+money('College',esc(m.college))+money('Student ID',esc(doc.number))+money('Branch',esc(m.branch))+money('Graduation',esc(m.grad))+money('Email',esc(doc.email))+money('Mobile',esc(doc.phone))+
  hint('Either decision deletes the uploaded card. Only approve after checking the details.')+
  B('approve:'+id+':'+doc.submitted,'Approve ID','BadgeCheck','button primary')+
  form('reject:'+id+':'+doc.submitted,area('note','Reason for resubmission','','required minlength="5" maxlength="300"')+submit('Request resubmission','Mail'))+'</div>');
@@ -792,6 +865,7 @@ async function submitForm(f){
    if(op==='register'&&f.querySelectorAll('.stage')[2].hidden){
     step(f.querySelectorAll('.stage')[0].hidden?2:1);return;
    }
+   if(!refreshRules(f)){f.reportValidity();return}
    if('confirm' in p&&p.password!==p.confirm)throw Error('Passwords do not match.');
    if(op==='register'||op==='resubmit'){
     p.card=await upload(p.photos,false,true);delete p.photos;p.consent=!!p.consent;
@@ -845,6 +919,8 @@ function problem(e){
  else toast(msg);
 }
 document.addEventListener('click',async e=>{
+ const trigger=e.target.closest('.peek');
+ if(trigger){revealPassword(trigger,trigger.getAttribute('aria-pressed')!=='true');return}
  if(e.target.closest('a')&&modal.open)close();
  const btn=e.target.closest('[data-do]');if(!btn||btn.disabled)return;
  btn.disabled=true;try{await click(btn.dataset.do)}catch(err){problem(err)}finally{btn.disabled=false}
@@ -860,7 +936,10 @@ document.addEventListener('submit',async e=>{
  const btn=f.querySelector('button[type=submit]');if(btn)btn.disabled=true;
  try{await submitForm(f)}catch(err){problem(err)}finally{if(btn)btn.disabled=false;delete f.dataset.busy}
 });
+document.addEventListener('visibilitychange',()=>{if(document.hidden)concealAll()});
+document.addEventListener('change',e=>{if(e.target.closest('.password-field'))refreshRules(e.target.form)});
 document.addEventListener('input',e=>{
+ if(e.target.closest('.password-field'))refreshRules(e.target.form);
  if(route==='compare')costs();if(route==='item')breakdown();
  if(route==='kit'&&e.target.closest('form'))$('#kit-results').innerHTML=hint('Find kits to update your matches.');
 });

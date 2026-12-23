@@ -47,7 +47,7 @@ export function wrap(assets,QRCode){
   if(get&&path==='/api/state'&&!raw)return json(await market.state(null));
   const sid=await hash('v3:'+raw);
   const rev=await ctx.readRevision();
-  const member=raw?await one('SELECT u.id,u.admin FROM sessions s JOIN users u ON s.user=u.id WHERE s.token=? AND s.expires>? AND u.suspended=0',sid,Date.now()):null;
+  const member=raw?await one('SELECT u.id,u.admin,u.campus_key FROM sessions s JOIN users u ON s.user=u.id WHERE s.token=? AND s.expires>? AND u.suspended=0',sid,Date.now()):null;
   const uid=member?.id;
   if(get&&path==='/api/state'){
    if(uid&&url.searchParams.get('revision')===String(rev)&&url.searchParams.get('viewer')===String(uid))return json({unchanged:true});
@@ -60,10 +60,10 @@ export function wrap(assets,QRCode){
    const photo=await one(`SELECT id FROM photos WHERE id=? AND
      (owner=? OR ?=1 OR (purpose='listing' AND EXISTS (
        SELECT 1 FROM items i JOIN users u ON u.id=i.owner JOIN json_each(i.photos) j
-       WHERE j.value=? AND ((i.status='live' AND u.suspended=0)
+       WHERE j.value=? AND COALESCE(u.campus_key,?)=? AND ((i.status='live' AND u.suspended=0)
         OR i.id IN (SELECT item FROM orders WHERE guest=? UNION SELECT item FROM messages WHERE recipient=? OR sender=?))))
       OR EXISTS(SELECT 1 FROM orders WHERE (owner=? OR guest=?) AND (before=? OR after=?)))`,
-    key,uid,member.admin,path,uid,uid,uid,uid,uid,path,path);
+    key,uid,member.admin,path,ctx.legacy.key,member.campus_key||ctx.legacy.key,uid,uid,uid,uid,uid,path,path);
    check(photo,'Photo unavailable.',404);
    const file=await env.BUCKET.get(key);
    check(file,'Photo unavailable.',404);

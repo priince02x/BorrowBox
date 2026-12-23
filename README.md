@@ -2,16 +2,22 @@
 
 [Open BorrowBox](https://priince02x.github.io/BorrowBox/) · [Student login](https://priince02x.github.io/BorrowBox/#signin) · [Admin login](https://priince02x.github.io/BorrowBox/#admin)
 
-Rent equipment, borrow for free or buy second-hand from students at Techno Main Salt Lake. The public home page includes categories and a cost calculator. The campus inventory and conversations require a signed-in account.
+Rent equipment, borrow for free or buy second-hand from students at your own college. The public home page includes categories and a cost calculator. The campus inventory and conversations require a signed-in account.
 
 ## Joining the campus
 
 1. Choose **Join campus**. Use a personal or college email, an Indian mobile number and a password.
-2. Enter your full name, branch, graduation year and student number. Send a clear photo of the front of your college ID. Cover unrelated details.
+2. Enter your full name, college name as printed on your ID, branch, graduation year and student number. No college is preselected. Send a clear photo of the front of your college ID. Cover unrelated details.
 3. Save your recovery key privately. Browse and save items while an administrator checks your ID.
 4. Check **Account** for the decision. If asked to correct a photo, upload a replacement there.
 
 The ID photo and readable student number are deleted from the active review table after approval or rejection. A keyed fingerprint supports duplicate checks. An approved badge only indicates a manual check of the submitted document. Phone numbers and email addresses are self-reported.
+
+## Appearance and campus selection
+
+The sun or moon button toggles the theme. It follows the device preference until you choose a mode, then remembers that choice on this browser. Password fields have a visibility button. The checklist requires uppercase, lowercase, a digit and a special character when creating or changing a password. Existing credentials still work.
+
+The hosted app scopes listings, member profiles, photos and requests by college. Names are normalized for capitalization, spacing and common punctuation. Use the full college name and the campus location if needed. Different abbreviations may create separate groups. Existing members keep their original campus. The admin reviews all campuses and sees the college name beside each pending ID.
 
 ## Verification and reporting
 
@@ -40,6 +46,6 @@ Use Node.js 24 or newer. Run `npm test` for local tests with disposable database
 
 The Worker requires a D1 binding named `DB`, migrations from `cloud/drizzle/` and a private `BUCKET` for marketplace photos. Supply `COORDINATOR_EMAIL`, `CREDENTIAL_PEPPER`, `ADMIN_SETUP_HASH` (SHA-256 hex digest of a randomly generated temporary password) and `ADMIN_SETUP_UNTIL` (epoch milliseconds) as runtime secrets. Never commit the secret values. A new deployment needs both the matching Worker and GitHub Pages assets. Keep applied database migrations unchanged.
 
-The legacy loopback test fixtures use synthetic data. Do not use them as the production service. Pilot one campus at a time. Review data retention, backup access, support capacity and deployment quotas before expanding.
+The legacy loopback test fixtures use synthetic data. Do not use them as the production service. Review data retention, backup access, support capacity and deployment quotas before expanding.
 
 DM Sans, Fraunces, Lucide icons and the QR encoder are bundled locally. See `licenses/` for the corresponding notices.

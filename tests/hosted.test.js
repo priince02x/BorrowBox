@@ -9,13 +9,13 @@ const {wrap}=require('../cloud/worker.mjs');
 const origin='https://campus.example';
 const coordinator='coordinator@school.test';
 const temporary='setup-only-test';
-const adminPwd='owner private password';
+const adminPwd='Owner private 91!';
 const ownerHeaders={'oai-authenticated-user-id':'test-coordinator','oai-authenticated-user-email':coordinator};
 const photo=Buffer.from(readFileSync('tests/fixture.jpg.b64','utf8'),'base64');
 function fixture(t){
  const db=new DatabaseSync(':memory:');
  t.after(()=>db.close());
- for(const migration of ['0000_campus','0001_identity'])for(const sql of readFileSync('cloud/drizzle/'+migration+'.sql','utf8').split('--> statement-breakpoint'))db.exec(sql);
+ for(const migration of ['0000_campus','0001_identity','0002_campuses'])for(const sql of readFileSync('cloud/drizzle/'+migration+'.sql','utf8').split('--> statement-breakpoint'))db.exec(sql);
  const files=new Map();
  const DB={
   prepare(sql,args=[]){
@@ -60,7 +60,7 @@ function fixture(t){
  return {init,join,client,admin,db};
 }
 function registration(name){
- return {name,number:'U-'+name,grad:new Date().getUTCFullYear()+3,phone:'9876543210',consent:true,branch:'Computer Science',card:'data:image/jpeg;base64,'+photo.toString('base64'),email:name+'@school.test',password:'a unique test password'};
+ return {name,campus:'First College',number:'U-'+name,grad:new Date().getUTCFullYear()+3,phone:'9876543210',consent:true,branch:'Computer Science',card:'data:image/jpeg;base64,'+photo.toString('base64'),email:name+'@school.test',password:'A unique test 8!'};
 }
 async function listing(s,mode='rent'){
  const {url}=await s('photo',photo);
@@ -96,11 +96,11 @@ test('Direct student signup, private ID review, required phone, resubmission and
  assert.equal((await guest('state')).me.verification,'verified');
  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM student_cards').get().n,0);
  const {code:reset}=await admin('recover',{email});
- const second=client();await second('reset',{email,code:reset,password:'changed campus password'});
+ const second=client();await second('reset',{email,code:reset,password:'Changed campus 7!'});
  await client()('reset',{email,code:backup,password:'cannot reuse it'},403);
  assert.equal((await guest('state')).me,null);
  await guest('login',member,401);
- await guest('login',{email,password:'changed campus password'});
+ await guest('login',{email,password:'Changed campus 7!'});
  const state=await guest('state');
  assert.equal(state.me.email,email);
  assert.equal((await guest('state?revision='+state.revision+'&viewer='+state.me.id)).unchanged,true);
@@ -157,7 +157,7 @@ test('Admin setup is single-use, contacts and password rotate, second factor and
  const {backup}=await admin('setup',first);
  const me=(await admin('state')).me;
  assert.equal(me.admin,1);
- const next=client(),current='Different private value';
+ const next=client(),current='Different private 3!';
  await next('login',first,401);
  await next('adminLogin',first);await next('state');
  await admin('contact',{current:adminPwd,email:'changed@example.test'});
@@ -211,4 +211,56 @@ test('Pages origin is exact, rejects other origins, excludes cookies and binds t
  assert.equal((await client({origin:'https://other.test','x-campus-session':session})('state')).me,null);
  await active('logout',{});
  assert.equal((await active('state')).me,null);
+});
+
+test('A college is required, matching is case and space independent, and different campuses stay separate',async t=>{
+ const {client,init,admin,join}=fixture(t);
+ await init();
+ assert.equal((await client()('state')).campus,'Campus marketplace');
+ await client()('register',{...registration('Visitor'),campus:' '},400);
+ const a=await join('Books'),b=client(),c=client();
+ const setup=async (student,name,campus,number)=>{
+  await student('register',{...registration(name),campus,number,campus_key:'first college'});
+  const id=(await student('state')).me.id;
+  const {submitted}=await admin('admin',{op:'card',id});
+  await admin('admin',{op:'approve',id,submitted});
+  return id;
+ };
+ const item=await listing(a);
+ const {id:need}=await a('need',{deadline:Date.now()+3600000,title:'USB drive',budget:400,spot:'Library'});
+ await setup(b,'Lab',' First   COLLEGE ','U-123');
+ assert.equal((await b('state')).items.length,1);
+ await b('save',{id:item.id,on:true});
+ assert.equal((await b.raw(item.url)).status,200);
+ const other=await setup(c,'Other','Second College','U-123');
+ const y=await c('state');
+ assert.equal(y.campus,'Second College');
+ assert.deepEqual(y.items,[]);
+ assert.deepEqual(y.needs,[]);
+ assert.deepEqual(y.members.map(x=>x.id),[other]);
+ assert.equal((await c.raw(item.url)).status,404);
+ await c('save',{id:item.id,on:true},404);
+ await c('request',slot(item.id),404);
+ await c('chat',{item:item.id,to:a.id,body:'Request'},404);
+ await c('report',{id:a.id,reason:'Other',details:'Example reason'},400);
+ const own=await listing(c);
+ await c('offer',{item:own.id,need},400);
+ await c('resubmit',{...registration('Other'),campus:'First College'},403);
+ assert.deepEqual((await a('state')).items.map(i=>i.id),[item.id]);
+ assert.equal((await admin('state')).items.length,2);
+});
+test('Password composition applies when setting or replacing credentials, not demo or legacy logins',async t=>{
+ const {init,client}=fixture(t);
+ await init();
+ const guest=client(),member=registration('Minimum');
+ for(const password of ['onlylowercase3!','ONLYUPPERCASE3!','NoDigitHere!','NoSymbols123','NoSymbols123 ','Sho1!']){
+  await guest('register',{...member,password},400);
+ }
+ const {backup}=await guest('register',member);
+ await guest('state');
+ await guest('security',{current:member.password,password:'onlylowercase3!'},400);
+ await client()('reset',{email:member.email,code:backup,password:'NoSpecialCharacter5'},400);
+ await guest('security',{current:member.password,password:'Solid-New-Pass42'});
+ await guest('logout',{});
+ await client()('login',{email:member.email,password:'Solid-New-Pass42'});
 });

@@ -2,6 +2,8 @@ import {utf8,hex,hash,token,str,check,cleanEmail} from './store.mjs';
 
 async function passwordTag(password,salt,env,expected){
  check(typeof password==='string'&&password.length>=10&&password.length<=128,'Use 10–128 characters for the password.');
+ // Existing login credentials still work. Validate composition only when setting a password.
+ if(!expected)check(/\p{Lu}/u.test(password)&&/\p{Ll}/u.test(password)&&/\p{Nd}/u.test(password)&&/[\p{P}\p{S}]/u.test(password),'Include uppercase and lowercase letters, a digit and a special character.');
  const key=await crypto.subtle.importKey('raw',utf8.encode(password),'PBKDF2',false,['deriveKey']);
  const signing=await crypto.subtle.deriveKey(
   {name:'PBKDF2',salt:utf8.encode(salt),iterations:100000,hash:'SHA-256'},key,
@@ -29,8 +31,10 @@ async function studentInfo(ctx,env,b){
  let jpeg;
  try{jpeg=atob(card.slice(23))}catch{}
  check(jpeg?.endsWith('\xff\xd9'),'Invalid photo. Try again.');
- const fingerprint=await hash(env.CREDENTIAL_PEPPER+'|student|'+number.replace(/[^A-Z0-9]/g,''));
- return {number,grad,card,fingerprint,name:str(b.name,2,65),branch:str(b.branch,2,55)};
+ const college=ctx.campusName(b.campus);
+ const scope=college.key===ctx.legacy.key?'':college.key+'|';
+ const fingerprint=await hash(env.CREDENTIAL_PEPPER+'|student|'+scope+number.replace(/[^A-Z0-9]/g,''));
+ return {college,number,grad,card,fingerprint,name:str(b.name,2,65),branch:str(b.branch,2,55)};
 }
 function recordCard(ctx,id,info){
  ctx.run('INSERT OR REPLACE INTO student_cards(user,card,number,submitted) VALUES(?,?,?,?)',id,info.card,info.number,Date.now());
@@ -69,7 +73,8 @@ async function accountAction(ctx,req,env,op,b,old,uid){
   if(op==='resubmit'){
    check(!self.admin&&self.verification!=='verified','Already verified.',403);
    const info=await studentInfo(ctx,env,b);
-   run("UPDATE users SET name=?,branch=?,grad=?,identity_hash=?,verification='pending',review_note='' WHERE id=?",info.name,info.branch,info.grad,info.fingerprint,uid);
+   run("UPDATE users SET name=?,branch=?,grad=?,college=?,campus_key=?,identity_hash=?,verification='pending',review_note='' WHERE id=?",info.name,info.branch,info.grad,info.college.label,info.college.key,info.fingerprint,uid);
+   if((self.campus_key||ctx.legacy.key)!==info.college.key)run('DELETE FROM saves WHERE user=?',uid);
    recordCard(ctx,uid,info);
    return out;
   }
@@ -134,7 +139,7 @@ async function accountAction(ctx,req,env,op,b,old,uid){
   check(!user&&email!==owner,'Use another email or sign in.',409);
   const phone=mobileNumber(b.phone),info=await studentInfo(ctx,env,b);
   const pw=await passwordTag(b.password,token(),env);
-  id=run('INSERT INTO users(name,email,password,joined,phone,branch,grad,identity_hash) VALUES(?,?,?,?,?,?,?,?)',info.name,email,pw,now,phone,info.branch,info.grad,info.fingerprint).lastInsertRowid;
+  id=run('INSERT INTO users(name,email,password,joined,phone,branch,grad,college,campus_key,identity_hash) VALUES(?,?,?,?,?,?,?,?,?,?)',info.name,email,pw,now,phone,info.branch,info.grad,info.college.label,info.college.key,info.fingerprint).lastInsertRowid;
   recordCard(ctx,id,info);
  }else if(op==='reset'){
   const key=await hash(str(b.code));
