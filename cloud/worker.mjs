@@ -62,8 +62,10 @@ export function wrap(assets,QRCode){
        SELECT 1 FROM items i JOIN users u ON u.id=i.owner JOIN json_each(i.photos) j
        WHERE j.value=? AND COALESCE(u.campus_key,?)=? AND ((i.status='live' AND u.suspended=0)
         OR i.id IN (SELECT item FROM orders WHERE guest=? UNION SELECT item FROM messages WHERE recipient=? OR sender=?))))
-      OR EXISTS(SELECT 1 FROM orders WHERE (owner=? OR guest=?) AND (before=? OR after=?)))`,
-    key,uid,member.admin,path,ctx.legacy.key,member.campus_key||ctx.legacy.key,uid,uid,uid,uid,uid,path,path);
+      OR EXISTS(SELECT 1 FROM orders WHERE (owner=? OR guest=?) AND (before=? OR after=?))
+      OR EXISTS(SELECT 1 FROM relays r JOIN orders a ON a.id=r.outgoing JOIN orders z ON z.id=r.incoming
+       WHERE r.completed IS NULL AND r.photo=? AND (a.owner=? OR z.guest=?)))`,
+    key,uid,member.admin,path,ctx.legacy.key,member.campus_key||ctx.legacy.key,uid,uid,uid,uid,uid,path,path,path,uid,uid);
    check(photo,'Photo unavailable.',404);
    const file=await env.BUCKET.get(key);
    check(file,'Photo unavailable.',404);

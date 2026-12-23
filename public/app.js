@@ -2,6 +2,7 @@ import sprites from './sprites.js';
 const $=s=>document.querySelector(s), $$=s=>Array.from(document.querySelectorAll(s));
 const root=$('#root'), modal=$('#modal');
 const hour=3600000,day=24*hour;
+let timedRefresh=0;
 let d,me,route,args,redirect='',timer,codeTimer,track,seq=0,lastPoll=0;
 const fmt=new Intl.NumberFormat('en-IN');
 const rupee=n=>'₹'+fmt.format(n);
@@ -78,7 +79,7 @@ async function loadPhoto(el){
 }
 async function call(method,data,blob=false){
  if(method==='login'&&data.email.trim()==='User'&&data.password==='admin'){
-  const sandbox=await import('./sample.js');
+  const sandbox=await import('./sample.js?v=4');
   sample=sandbox.createSample();
   return {};
  }
@@ -139,7 +140,7 @@ function dock(){
  return me?`<div class="dock">${navLinks([['home','Home','House'],['explore','Explore','Compass'],['list','List','Plus'],['kit','Smart Kit','Boxes'],['activity','Activity','Clock3']],'docklink')}</div>`:'';
 }
 function more(){
- const entries=me?[['urgent','Urgent requests','Zap'],['relay','Campus Relay','Repeat2'],['saved','Saved items','Heart'],['compare','Rent or buy?','Scale'],['insights','Campus demand & impact','ChartNoAxesCombined'],['account','Account & settings','Settings'],['help','Help & disputes','LifeBuoy'],...(me.admin?[['admin','Admin dashboard','Shield']]:[])]:
+ const entries=me?[['urgent','Urgent requests','Zap'],['relay','Campus Relay','Repeat2'],['saved','Saved items','Heart'],['compare','Rent or buy?','Scale'],['photos','Photo check','ScanSearch'],['insights','Campus demand & impact','ChartNoAxesCombined'],['account','Account & settings','Settings'],['help','Help & disputes','LifeBuoy'],...(me.admin?[['admin','Admin dashboard','Shield']]:[])]:
  [['explore','Marketplace','Compass'],['join','Join campus','UserPlus'],['compare','Rent or buy?','Scale'],['how','How it works','Package'],['safety','Safety','ShieldCheck'],['faq','Common questions','CircleHelp']];
  openModal('Campus tools',navLinks(entries,'menu-link'));
 }
@@ -170,7 +171,9 @@ function home(){
  <a class="kit-banner" href="#kit">${I('Boxes',30)}<h2>Build a kit</h2><p>Match the parts to your budget and lab date.</p><b>Open Smart Kit ${I('ArrowUpRight',17)}</b></a></div>
  ${pending.length?`<div class="twocol">${pending.map(o=>panel(orderRow(o),'compact')).join('')}</div>`:''}
  ${section('Near you',live().length?grid(live().slice(0,8)):empty('Be the first to list an item','Share a book, calculator or other spare item with your campus.',A('list','List an item','Plus','button primary')),seeAll())}
- ${section('Campus tools',`<div class="twocol">${panel(row(I('Repeat2',30),'Campus Relay','Book shared time slots.',I('ArrowRight'),'relay'))}${panel(row(I('Scale',30),'Rent or buy?','Compare costs after resale.',I('ArrowRight'),'compare'))}</div>`)}`;
+ ${section('Campus tools',`<div class="twocol">${panel(row(I('Repeat2',30),'Campus Relay','Pass an item between borrowers.',I('ArrowRight'),'relay'))}${panel(row(I('Scale',30),'Rent or buy?','Compare costs after resale.',I('ArrowRight'),'compare'))}
+ ${panel(row(I('ChartNoAxesCombined',30),'Demand & impact','Find shortages and see your savings.',I('ArrowRight'),'insights'))}
+ ${panel(row(I('ScanSearch',30),'Photo check','Compare pickup and return photos.',I('ArrowRight'),'photos'))}</div>`)}`;
 }
 
 
@@ -364,6 +367,7 @@ function itemInfo(i){
  return `<div class="gallery"><img id="large" alt="${esc(i.title)}" src="${esc(i.photos[0])}"><div class="inline">
  ${i.photos.length>1?i.photos.map((p,n)=>B('view:'+n,`<img src="${esc(p)}" alt="Photo ${n+1}">`,'','miniature')).join(''):''}</div>
  <h2>Condition & accessories</h2><p class="pre">${esc(i.description)}</p>
+ ${i.accessories?money('Included',esc(i.accessories.split(',').join(', '))):''}${i.reference_price?money('Estimated purchase price',rupee(i.reference_price)):''}
  ${row(avatar(owner),esc(owner.name)+' '+badgeFor(owner),owner.completed+' completed exchanges',I('ChevronRight'),'profile/'+i.owner)}
  </div>`;
 }
@@ -404,6 +408,7 @@ function listing(){
  field('title','Item name','text',i.title,'required minlength="3" maxlength="65" placeholder="e.g. Scientific calculator"')+
  `<div class="twocol">${select('category','Category',dict(cats),i.category)}${select('condition','Condition',dict(['Like new','Good','Fair']),i.condition||'Good')}</div>`+
  area('description','Description',i.description,'required minlength="5" maxlength="700" placeholder="What’s included? Mention existing scratches or missing parts."')+
+ (d.hosted?field('accessories','Accessories (optional, comma separated)','text',i.accessories,'maxlength="240" placeholder="Case, cable, charger"'):'')+
  uploader(i.id?'Choose replacement photos (optional)':'Add 1–5 item photos',true)+
  (i.photos?'<div class="inline wrap">'+i.photos.map(p=>`<img class="thumb" src="${esc(p)}" alt="">`).join('')+'</div>':'')+
  '<small>The first photo becomes your cover. Keep IDs and private information out of frame.</small>'),
@@ -412,7 +417,7 @@ function listing(){
  '<div class="rent-only stack">'+field('deposit','Refundable deposit (₹)','number',i.deposit||0,'required min="0" max="100000"')+
  field('buy','Also sell for (₹, optional)','number',i.buy||'','min="1" max="100000"')+
  check('relay','Offer shared time slots via Campus Relay',i.relay)+'</div>'+
- '<div class="loan-only">'+field('maxdays','Maximum days','number',i.maxdays||7,'required min="1" max="90"')+'</div>'+
+ '<div class="loan-only stack">'+(d.hosted?field('reference_price','Comparable purchase price (₹, optional)','number',i.reference_price||'','min="1" max="1000000" placeholder="Used to estimate savings"'):'')+field('maxdays','Maximum days','number',i.maxdays||7,'required min="1" max="90"')+'</div>'+
  field('spot','Public meetup point','text',i.spot,'required minlength="2" maxlength="55" placeholder="Library steps"')+
  check('consent','I own this item and agree to meet on campus.',false,'required')+
  submit(i.id?'Save changes':'Publish listing','Check'))));
@@ -506,10 +511,11 @@ function booking(){
   if(own&&pending&&o.mode==='sell')controls+=B('counter:'+o.id,'Counteroffer');
  }else if(pending||counter)controls=hint('Waiting for '+esc(other.name)+' to respond.','Clock3');
  if(pending||counter||ready)controls+=action('cancel',own?'Decline':'Cancel request','X','button danger');
- if(ready||active){
+ if((ready||active)&&!activeRelay(o)){
   controls=hint(ready?'Meet in person and inspect the item. Settle '+rupee(o.fee+o.deposit)+' directly before confirming.':'Check the return together. Settle the '+rupee(o.deposit)+' deposit directly before confirming.','ShieldCheck')+
    B((own?'confirm:':'code:')+o.id,own?'Enter or scan code':active?'Show return code':'Show pickup code','QrCode','button primary')+controls;
  }
+ if(activeRelay(o)&&ready)controls='';
  if(active||done)controls+=B('case:'+o.id,'Report an issue','Flag');
  if(o.status==='disputed')controls=hint('A support case is open. Handovers are paused until an admin responds.','Flag');
  if(o.resolution)controls+=hint('Coordinator · '+esc(o.resolution));
@@ -525,7 +531,7 @@ function booking(){
  (o.comment?`<p class="pre">${esc(o.comment)}</p>`:'')+
  (o.picked?money('Handover confirmed',date(o.picked)):'')+(o.returned?money('Return confirmed',date(o.returned)):'')+
  '<div class="inline wrap actions">'+controls+'</div>')+
- (o.before||o.after?panel('<h2>Condition record</h2><div class="twocol">'+['before','after'].map((k,j)=>o[k]?`<a href="${esc(o[k])}" target="_blank" rel="noopener"><img class="wide" src="${esc(o[k])}" alt="Condition">${j?'Return':'Pickup'} photo</a>`:'').join('')+'</div>'):''),
+ relayAction(o)+conditionRecord(o),
  kitProgress(o)+panel(row(avatar(other),esc(other.name),own?'Requester':'Owner',I('ChevronRight'),'profile/'+other.id)+
  A('chat/'+i.id+'/'+other.id,'Message','MessageCircle')+hint('Never share a handover code in chat. It confirms the exchange.','LockKeyhole')+
  '<small>This receipt records handovers. Check payments directly with the other student.</small>'));
@@ -651,39 +657,167 @@ function costs(){
  money('Upfront rental',rupee(rent+Number(p.deposit)),'total')+
  hint((sale===rent?'Estimated costs tie.':sale>rent?'Renting saves '+rupee(sale-rent)+'.':'Reselling could save '+rupee(rent-sale)+'.')+' Assumes full deposit return and your estimated resale price.','Scale');
 }
+const activeRelay=o=>d.relays?.find(r=>r.outgoing===o.id||r.incoming===o.id);
+function nextSlot(o){
+ if(!d.hosted||o.owner!==me.id||o.status!=='active'||!item(o.item)?.relay)return;
+ const next=d.orders.filter(z=>z.item===o.item&&z.status==='approved'&&z.start>=o.end&&z.start<=o.end+hour).sort((a,b)=>a.start-b.start)[0];
+ if(next&&next.guest!==o.guest&&next.end>Date.now()&&next.start+hour/2>Date.now())return next;
+}
+function accessories(o){
+ return (o.accessories||'').split(',').filter(Boolean);
+}
+function inspection(o,direct=false){
+ const parts=accessories(o);
+ return (o.before?'<div><small>Match the pickup angle</small><img class="compare-ref" alt="At pickup" src="'+esc(o.before)+'"></div>':'')+
+ '<small>Use the same background, distance and light. Keep faces and ID cards outside the frame.'+(direct?' This photo is shared with both borrowers and the owner.':'')+'</small>'+
+ uploader('Attach a condition photo (optional)')+
+ (parts.length?'<div class="parts"><strong>Check each accessory present</strong>'+parts.map((t,n)=>check('part'+n,esc(t))).join('')+'</div>':'');
+}
+function present(o,p){return accessories(o).filter((t,n)=>p['part'+n])}
+function partsRecord(o){
+ const before=JSON.parse(o.pickup_parts||'[]'),after=JSON.parse(o.return_parts||'[]');
+ return accessories(o).map(t=>money(esc(t),!o.pickup_parts?'Unchecked':!before.includes(t)?'Absent at pickup':!o.return_parts?'At pickup':after.includes(t)?'Returned':badge('Check missing part','muted-tag'))).join('');
+}
+function relayAction(o){
+ const r=activeRelay(o),next=nextSlot(o);
+ if(!r)return next?panel('<h2>Direct handoff</h2>'+row(I('Repeat2'),esc(user(o.guest).name)+' → '+esc(user(next.guest).name),date(next.start)+' · '+esc(o.spot))+
+ '<p>Approve this pair only. Both students confirm the condition and settle deposits with you directly.</p>'+B('allow:'+o.id+':'+next.id,'Approve direct handoff','Check','button primary')):'';
+ const now=Date.now(),sending=me.id===r.sender,receiving=me.id===r.receiver;
+ const start=r.meet-hour/2,end=Math.min(r.meet+hour/2,r.finish);
+ const pending=r.offered&&now<r.offered+600000;
+ const notice=now<start?'Opens '+date(start):now>=end?'Window closed. Cancel this handoff to use owner codes.':pending?'Waiting for receipt by '+date(Math.min(end,r.offered+600000)): 'Waiting for the current borrower to confirm.';
+ const text='<h2>Direct handoff</h2>'+row(I('Repeat2'),esc(user(r.sender).name)+' → '+esc(user(r.receiver).name),date(r.meet)+' · '+esc(o.spot))+
+ hint(notice,'Clock3')+'<small>Meet in person. Keep the item together until both confirm. Settle money directly with the owner. No code is needed.</small>';
+ let control='';
+ if(now>=start&&now<end){
+  if(sending&&!pending)control=form('pass:'+o.id,inspection(o,true)+check('inspect','We inspected the item together and arranged the deposit refund with the owner.',false,'required')+submit('Confirm handoff','Repeat2'));
+  if(receiving&&pending)control=form('receive:'+o.id,(r.photo?'<img class="compare-ref" alt="Condition at handoff" src="'+esc(r.photo)+'">':'')+
+   (r.parts?money('Included',esc(JSON.parse(r.parts).join(', ')||'No accessories')):'')+
+   check('inspect','I received the item as shown and settled '+rupee(o.fee+o.deposit)+' with the owner.',false,'required')+submit('Confirm receipt','Check'));
+ }
+ control=control.replace('<form ',`<form data-approved="${r.approved}" data-offered="${r.offered||0}" `);
+ return panel(text+control+B('stoprelay:'+o.id,'Cancel direct handoff','X','button danger'));
+}
 function relay(){
  const items=live().filter(i=>i.relay);
- return header('Campus Relay','Book back-to-back time slots on a shared item.',A('list','List an item','Plus'))+
- hint('The owner approves each slot. Return to the owner before the next pickup so the handover stays accountable.','Repeat2')+
+ const pending=d.orders.filter(o=>activeRelay(o)?.incoming===o.id?o.guest===me.id:activeRelay(o)||nextSlot(o));
+ return header('Campus Relay','Share an item across consecutive time slots.',A('list','List an item','Plus'))+
+ (pending.length?panel('<h2>Your handoffs</h2>'+pending.map(o=>row(thumb(item(o.item)),esc(item(o.item).title),activeRelay(o)?'View handoff · '+date(activeRelay(o).meet):'Owner approval available',I('ArrowRight'),'order/'+o.id)).join('')):'')+
+ hint('When slots are at most an hour apart, the owner can approve a direct handoff. Both borrowers confirm in person. Otherwise, return to the owner.','Repeat2')+
  (items.length?`<div class="twocol block">${items.map(i=>panel(row(thumb(i),esc(i.title),esc(i.spot),price(i))+
  (d.slots.filter(s=>s.item===i.id).map(s=>row(I('Clock3'),date(s.start),date(s.end),badge(s.status))).join('')||'<p>Open for requests</p>')+
  A('item/'+i.id,i.owner===me.id?'View listing':'Choose a time','CalendarDays','button primary'))).join('')}</div>`:empty('No relay items yet','Enable shared time slots when listing a rental.'));
 }
 function urgent(){
  const mine=live().filter(i=>i.owner===me.id&&i.mode!=='sell');
- return header('Urgent requests','Ask for a one-day loan on campus.')+split(panel(form('need',
+ const matches=new Map(d.matches?.map(m=>[m.need,m.item]));
+ const toggle=d.hosted?panel(row(I('BellRing',25),'Smart match alerts',me.match_alerts?'On · In-app alerts':'Off · Opt in anytime')+
+ '<p>Get notified when someone needs an available item you listed. We check title, category, price and the one-day slot.</p>'+
+ B('matches',me.match_alerts?'Turn alerts off':'Turn alerts on',me.match_alerts?'BellOff':'BellRing')):'';
+ const active=d.needs.filter(n=>n.status==='open'&&n.deadline>Date.now()).sort((a,b)=>Number(matches.has(b.id))-Number(matches.has(a.id))||a.deadline-b.deadline);
+ return header('Urgent requests','Ask for a one-day loan on campus.',A('insights','See campus demand','TrendingUp'))+split(panel(form('need',
  field('title','What do you need?','text',args[0]||'','required minlength="2" maxlength="65" placeholder="e.g. HC-SR04 sensor"')+
- field('budget','Maximum daily rent (₹)','number',50,'required min="0"')+
+ select('category','Item category',dict(cats),item(args[1])?.category||'Lab & tools')+
+ field('budget','Maximum daily rent (₹)','number',50,'required min="0" max="100000"')+
  field('spot','Preferred pickup point','text','','required maxlength="55"')+
- field('deadline','Needed by','datetime-local',local(soon()+hour))+submit('Post request','Zap'))),
- d.needs.filter(n=>n.status==='open'&&n.deadline>Date.now()).map(n=>{
-  const own=n.user===me.id;
+ field('deadline','Needed by','datetime-local',local(soon()+hour))+submit('Post request','Zap')))+toggle,
+ active.map(n=>{
+  const own=n.user===me.id,preferred=matches.get(n.id),start=Math.min(n.deadline,Date.now()+hour);
   const offers=d.offers.filter(o=>o.need===n.id);
-  const available=mine.filter(i=>i.price<=n.budget&&!offers.some(f=>f.item===i.id));
-  return panel(`<div class="heading"><h3>${esc(n.title)}</h3><span class="tag" data-timer="${n.deadline}"></span></div><p>${esc(n.spot)} · ${date(n.deadline)} · Up to ${rupee(n.budget)}</p>`+
-    offers.map(f=>{const i=item(f.item);return i?row(thumb(i),esc(i.title),esc(i.spot)+' · '+rupee(i.price)+' + '+rupee(i.deposit)+' deposit',own?B('accept:'+n.id+':'+f.id+':'+i.id,'Request'):badge('Offered')):''}).join('')+
-    (own?B('endneed:'+n.id,'Close request'):available.length?form('offer:'+n.id,select('item','Your listing',Object.fromEntries(available.map(i=>[i.id,i.title])))+submit('Offer this item','Send')):!offers.length?A('list','List a matching item','Plus'):''));
+  const eligible=i=>i.status==='live'&&i.mode!=='sell'&&i.price<=n.budget&&(!n.category||n.category==='Other'||i.category===n.category)&&!d.slots.some(s=>blocks(s,i,start,start+day));
+  const available=mine.filter(i=>eligible(i)&&!offers.some(f=>f.item===i.id));
+  return panel((preferred?'<div>'+badge('Matches your listing','green')+'</div>':'')+`<div class="heading"><h3>${esc(n.title)}</h3><span class="tag" data-timer="${n.deadline}"></span></div><p>${esc(n.category||'Other')} · ${esc(n.spot)}<br>${date(n.deadline)} · Up to ${rupee(n.budget)}</p>`+
+    offers.map(f=>{const i=item(f.item);return i?row(thumb(i),esc(i.title),esc(i.spot)+' · '+rupee(i.price)+' + '+rupee(i.deposit)+' deposit',!eligible(i)?badge('Unavailable'):own?B('accept:'+n.id+':'+f.id+':'+i.id,'Request'):badge('Offered')):''}).join('')+
+    (own?B('endneed:'+n.id,'Close request'):available.length?form('offer:'+n.id,select('item','Your listing',Object.fromEntries(available.map(i=>[i.id,i.title])),String(preferred))+submit('Offer this item','Send')):!offers.length?A('list','List a matching item','Plus'):''));
  }).join('')||panel(empty('No active requests','New requests will appear here.','','Zap')));
 }
-function insights(){
- const a=d.orders.filter(o=>o.status==='completed'),borrowed=a.filter(o=>o.guest===me.id&&o.mode!=='sell');
- const stats=cats.map(c=>[c,live().filter(i=>i.category===c).length]).filter(v=>v[1]).sort((a,b)=>b[1]-a[1]);
- const needs=d.needs.filter(n=>n.status==='open'&&n.deadline>Date.now());
- return header('Campus demand & impact','Live inventory and open requests.')+split(
- panel('<h2>Available on campus</h2>'+stats.map(([k,v])=>money(esc(k),v)+`<progress value="${v}" max="${stats[0][1]}"></progress>`).join('')+
- '<h2>Students need</h2>'+ (needs.map(n=>row(I('Zap'),esc(n.title),date(n.deadline),rupee(n.budget),'urgent')).join('')||'<p>No open requests.</p>')),
- panel('<img class="wide" src="/media/13.webp" alt="Campus courtyard"><h2>Your impact</h2>'+money('Completed exchanges',a.length)+money('Distinct items borrowed',new Set(borrowed.map(o=>o.item)).size)+money('Completed loans',borrowed.length)+money('Rental fees paid',rupee(borrowed.reduce((s,o)=>s+o.fee,0)))+A('list','Share an item','Plus','button primary')));
+function savings(loans){
+ const grouped=new Map();
+ for(const o of [...loans].sort((a,b)=>a.created-b.created)){
+  const line=grouped.get(o.item)||{id:o.item,price:0,fees:0,count:0};
+  line.price ||= o.reference_price||0;
+  line.fees+=o.fee;line.count++;
+  grouped.set(o.item,line);
+ }
+ const rows=[...grouped.values()],known=rows.filter(g=>g.price);
+ return {rows,covered:known.length,total:known.reduce((s,g)=>s+g.price-g.fees,0)};
 }
+function insights(){
+ const all=d.orders.filter(o=>o.status==='completed'),loans=all.filter(o=>o.guest===me.id&&o.mode!=='sell');
+ const sum=rows=>rows.reduce((s,o)=>s+o.fee,0),now=Date.now();
+ const {rows,total,covered}=savings(loans);
+ const grid=cats.map(category=>{
+  const supply=live().filter(i=>i.mode!=='sell'&&i.category===category&&!d.slots.some(s=>blocks(s,i,now,now+day))).length;
+  const stats=d.demand?.find(r=>r.category===category);
+  const active=stats?.active??d.needs.filter(n=>n.category===category&&n.status==='open'&&n.deadline>now).length;
+  return {category,supply,active,missed:stats?.missed||0,gap:Math.max(0,active-supply)};
+ }).sort((a,b)=>b.gap-a.gap||b.missed-a.missed||b.active-a.active||b.supply-a.supply);
+ const cells=grid.map(g=>`<tr><th scope="row">${esc(g.category)}</th><td>${g.active}</td><td>${g.supply}</td><td><b class="heat level${Math.min(3,g.gap)}">${g.gap}</b></td><td>${g.missed}</td></tr>`).join('');
+ return header('Campus demand & impact',esc(d.campus)+' · Last 30 days of urgent requests',A('list','List an item','Plus','button primary'))+split(
+ panel('<h2>Demand heatmap</h2><p>'+(grid[0].gap?esc(grid[0].category)+' has the largest gap. Consider sharing a spare item.':'No category has more open requests than available items.')+'</p>'+
+ '<table class="heatmap"><thead><tr><th>Category</th><th>Open</th><th>Ready</th><th>Gap</th><th>Missed</th></tr></thead><tbody>'+cells+'</tbody></table>'+
+ '<small>Ready means available for the next 24 hours, including paid rentals. Gap counts open requests above available supply. Individual prices and models may differ.</small>'+
+ '<small>Missed counts expired or closed requests without a booking. Pending approvals are excluded.</small>'+A('urgent','See urgent requests','Zap')),
+ panel('<h2>Your reuse</h2><small>All time · Completed exchanges only</small>'+
+ money('Distinct items borrowed',rows.length)+money('Completed loans',loans.length)+money('Rental fees paid',rupee(sum(loans)))+
+ money('Rental earnings',rupee(sum(all.filter(o=>o.owner===me.id&&o.mode==='rent'))))+
+ money('Resale revenue',rupee(sum(all.filter(o=>o.owner===me.id&&o.mode==='sell')))))+
+ panel('<h2>Estimated savings</h2><strong class="saving">'+(covered?rupee(total):'—')+'</strong><small>'+covered+' of '+rows.length+' items with a comparison price</small>'+
+ '<p>One purchase per item minus all its rental fees. Uses the first available owner estimate or sale price saved at booking. Deposits and unpriced items are excluded.</p>'+
+ rows.map(g=>row(I('Recycle'),esc(item(g.id)?.title||'Item'),(g.price?rupee(g.price)+' purchase':'Price unknown')+' · '+rupee(g.fees)+' paid over '+g.count+(g.count===1?' loan':' loans'),g.price?rupee(g.price-g.fees):'—')).join('')+A('compare','Compare renting and buying','Scale')));
+}
+function photoTool(){
+ const choose=(n,label)=>'<label>'+label+'<input required name="'+n+'" type="file" accept="image/jpeg,image/png,image/webp"></label>';
+ return header('Photo check','Compare the same item before and after a loan.')+split(
+ panel(form('photos',choose('first','Pickup photo')+choose('last','Return photo')+submit('Check for changes','ScanSearch'))+
+ '<div id="result" aria-live="polite"></div>'),
+ panel('<h2>Match your photos</h2><p>Use a plain surface, even light and the same camera angle. Fill the frame with the item, keeping all edges visible.</p>'+
+ hint('Photos selected here stay on this device. Use the handover form to save evidence with a booking.','Lock')+
+ '<p>On-device analysis highlights unusual visual changes. Reflections or shadows can trigger a highlight, and small scratches can be missed. Check accessories and function in person.</p>'+A('activity','Open a booking','ArrowRight')));
+}
+function conditionRecord(o,key='booking'){
+ if(!o.before&&!o.after&&!o.accessories)return '';
+ return panel('<h2>Condition record</h2>'+partsRecord(o)+
+ '<div class="photo-pair">'+['before','after'].map((k,j)=>o[k]?`<div><img class="record-image" id="record-${key}-${k}" src="${esc(o[k])}" alt="${j?'Return':'Pickup'} condition"><small>${j?'Return':'Pickup'}</small></div>`:'').join('')+'</div>'+
+ (o.before&&o.after?B('analyse:'+key,'Check for changes','ScanSearch')+'<div id="review-'+key+'" aria-live="polite"></div>':o.status==='active'&&o.before?'<small>At return, take a photo from the same angle to compare changes.</small>':''));
+}
+async function showComparison(first,last,target){
+ const output=$(target);
+ if(!output)return;
+ output.innerHTML='<small>Comparing photos on this device…</small>';
+ const opened=[];
+ async function read(input){
+  if(input instanceof HTMLImageElement){
+   if(!input.src&&input.dataset.photo)await loadPhoto(input);
+   await input.decode();
+   return input;
+  }
+  if(!input?.size||input.size>12000000||!['image/jpeg','image/png','image/webp'].includes(input.type))throw Error('Choose two JPEG, PNG or WebP photos, each under 12 MB.');
+  const img=await createImageBitmap(input);
+  opened.push(img);return img;
+ }
+ try{
+  const {inspectImages}=await import('./condition.js');
+  const a=await read(first),b=await read(last);
+  const {flags,reason}=inspectImages(a,b);
+  const message=reason||(flags.length?'Review the highlighted areas on the return photo.':'No clear visual change detected. Inspect the item in person.');
+  output.innerHTML='<div class="stack">'+hint(esc(message),flags.length||reason?'TriangleAlert':'ScanSearch')+
+   '<div class="photo-pair"><div><canvas role="img" aria-label="Pickup photo"></canvas><small>Pickup</small></div><div><canvas role="img" aria-label="Return photo with potential changes"></canvas><small>Return</small></div></div>'+
+   '<small>This is a visual aid. Both students should check for damage and missing accessories. Any disputed charge needs human review.</small></div>';
+  output.querySelectorAll('canvas').forEach((c,n)=>{
+   const img=n?b:a,w=img.naturalWidth||img.width,h=img.naturalHeight||img.height;
+   const scale=Math.min(1,840/Math.max(w,h));c.width=w*scale;c.height=h*scale;
+   const ctx=c.getContext('2d');ctx.drawImage(img,0,0,c.width,c.height);
+   if(n)for(const {x,y,size} of flags){
+    ctx.fillStyle='#ff9d0040';ctx.strokeStyle='#ffb000';ctx.lineWidth=2;
+    ctx.fillRect(x*c.width,y*c.height,size*c.width,size*c.height);
+    ctx.strokeRect(x*c.width,y*c.height,size*c.width,size*c.height);
+   }
+  });
+ }catch(e){output.innerHTML=hint(e.name==='Error'?esc(e.message):'Could not read a photo. Check both images and try again.','TriangleAlert')}
+ finally{opened.forEach(i=>i.close())}
+}
+
 function help(){
  return header('Help & disputes','Keep case details factual. Never upload personal IDs.')+
  split(panel('<h2>Contact support</h2>'+form('case:0:0',area('body','Describe the issue','','required minlength="8" maxlength="1000"')+uploader('Attach one photo (optional)')+submit('Submit case','Send'))+
@@ -692,6 +826,7 @@ function help(){
 function caseCard(c,admin){
  return panel(`<div class="heading"><h3>Case #${c.id}</h3>${badge(c.status)}</div><small>${date(c.created)} ${c.booking?'· Booking #'+c.booking:''} ${c.item?'· Listing #'+c.item:''}</small><p class="pre">${esc(c.body)}</p>`+
  (c.photo?`<img class="wide" src="${esc(c.photo)}" alt="Evidence">`:'')+
+ (admin&&c.booking&&(c.before||c.after||c.accessories)?'<details><summary>Review handover evidence</summary>'+conditionRecord(c,'case'+c.id)+'</details>':'')+
  (c.reply?hint('Response · '+esc(c.reply)):admin?form('resolve:'+c.id,area('reply','Decision & reason','','required minlength="5" maxlength="700"')+submit('Resolve case','Check')):''));
 }
 
@@ -755,7 +890,7 @@ function info(){
  panel('<img src="/media/13.webp" alt="Campus" class="wide">'+A(me?'explore':'join',me?'Explore listings':'Join campus','ArrowRight','button primary')));
 }
 const missing=()=>empty('Page unavailable','This link may have expired.',A(me?'home':'welcome','Back home','House'));
-const views={welcome,recovery,setup:()=>auth(false,true,true),signin:()=>auth(false),join:()=>auth(true),home,explore:()=>explore(false),saved:()=>explore(true),item:detail,list:listing,order:booking,activity,profile,account,notifications,inbox,chat,kit,compare,relay,urgent,insights,help,admin,how:info,safety:info,faq:info};
+const views={welcome,recovery,setup:()=>auth(false,true,true),signin:()=>auth(false),join:()=>auth(true),home,explore:()=>explore(false),saved:()=>explore(true),item:detail,list:listing,order:booking,activity,profile,account,notifications,inbox,chat,kit,compare,relay,urgent,insights,photos:photoTool,help,admin,how:info,safety:info,faq:info};
 function render(reset=true){
  let path;try{path=location.hash.slice(1).split('/').map(decodeURIComponent)}catch{path=['404']}
  route=path.shift()||(me?'home':'welcome');args=path;
@@ -787,7 +922,7 @@ function orderDialog(id,method){
  if(method==='confirm')openModal(o.status==='approved'?'Confirm pickup':'Confirm return',
  form('confirm:'+id,field('code','Handover code','text','','required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="Six digits"')+
  ('BarcodeDetector' in window?B('scan','Scan QR','ScanLine')+'<video id="scan" muted playsinline hidden></video>':'<small>Enter the six digits displayed beside the QR code.</small>')+
- uploader('Attach a condition photo (optional)')+check('inspect','We checked the item together and settled payment or deposit directly.',false,'required')+submit('Confirm exchange','Check')));
+ inspection(o)+(o.before?B('preview','Compare before confirming','ScanSearch')+'<div id="preview-result" aria-live="polite"></div>':'')+check('inspect','We checked the item together and settled payment or deposit directly.',false,'required')+submit('Confirm exchange','Check')));
  else if(method==='counter')openModal('Counteroffer',form('counter:'+id,field('offer','New price (₹)','number',o.fee,'required min="1"')+submit('Send counteroffer')));
  else if(method==='review')openModal('Rate this exchange',form('review:'+id,select('rating','Rating',{'5':'5 · Excellent','4':'4 · Good','3':'3 · Okay','2':'2 · Poor','1':'1 · Bad'},'5')+area('body','Public feedback','','maxlength="300"')+submit('Post review','Star')));
 }
@@ -832,7 +967,17 @@ async function click(action){
   case 'kit':await change('kit',options[id],r=>'order/'+r.ids[0],'Requests sent to owners.');break;
   case 'replacement':replacements(id);break;
   case 'replace':await change('replace',{id,item:+b,total:+c},r=>'order/'+r.id,'Replacement requested.');break;
-  case 'read':await change('read',{},null,'Notifications read.');break;
+  case 'matches':await change('matches',{on:!me.match_alerts},null,me.match_alerts?'Match alerts off.':'Match alerts on.');break;
+  case 'allow':confirmDialog('Approve a direct handoff?','Only these two bookings are linked. Both borrowers must confirm in person. You remain responsible for settling deposits.','approveRelay:'+id+':'+b,'Approve');break;
+  case 'approveRelay':await change('relay',{op:'approve',outgoing:id,incoming:+b},null,'Direct handoff approved.');break;
+  case 'stoprelay':confirmDialog('Cancel direct handoff?','Both bookings stay in place. Return and collect the item through the owner.','stopnow:'+id,'Cancel handoff');break;
+  case 'stopnow':{
+   const {outgoing,incoming,approved}=activeRelay(order(id));
+   await change('relay',{op:'cancel',outgoing,incoming,approved},null,'Use the owner handover codes.');break;
+  }
+  case 'analyse':await showComparison($('#record-'+a+'-before'),$('#record-'+a+'-after'),'#review-'+a);break;
+  case 'preview':await showComparison($('#modal .compare-ref'),$('#modal input[type=file]').files[0],'#preview-result');break;
+  case 'read':await change('read',{matches:d.matches?.map(m=>m.need)},null,'Notifications read.');break;
   case 'revoke':await change('revoke',{},null,'Other devices signed out.');break;
   case 'delete':openModal('Delete your account?',form('delete',hint('This removes your login, hides your listings and anonymises your profile. Exchange records, messages and photos may remain for case review.')+field('confirm','Type DELETE to confirm','text','','required pattern="DELETE"')+submit('Delete my account','Trash2')));break;
   case 'endneed':await change('close',{id},null,'Request closed.');break;
@@ -891,14 +1036,21 @@ async function submitForm(f){
    const photos=files.length?[]:item(args[0])?.photos;
    for(const file of files)photos.push(await upload(file));
    if(!photos?.length)throw Error('Add at least one image.');
-   await change('item',{...p,id:+args[0]||undefined,photos,price:+p.price||0,deposit:+p.deposit||0,buy:+p.buy||0,maxdays:+p.maxdays||1,relay:!!p.relay},r=>'item/'+r.id,'Listing saved.');break;
+   await change('item',{...p,id:+args[0]||undefined,photos,reference_price:+p.reference_price||0,price:+p.price||0,deposit:+p.deposit||0,buy:+p.buy||0,maxdays:+p.maxdays||1,relay:!!p.relay},r=>'item/'+r.id,'Listing saved.');break;
   }
   case 'request':{
    if(!ensure())return;
    const i=item(args[0]),start=Date.parse(p.start),end=Date.parse(p.end),sale=!!p.offer;
    await change('request',{item:i.id,mode:sale?'sell':i.mode,start,end,offer:+p.offer,comment:p.comment,total:sale?+p.offer:i.price*Math.ceil((end-start)/day)+i.deposit},r=>'order/'+r.id,'Request sent.');break;
   }
-  case 'confirm':await change('change',{id,op,code:p.code,inspect:!!p.inspect,photo:await upload(p.photos,true)},null,'Exchange confirmed.');break;
+  case 'photos':await showComparison(p.first,p.last,'#result');break;
+  case 'pass':case 'receive':{
+   const o=order(id),r=o&&activeRelay(o);
+   if(!r||+f.dataset.approved!==r.approved||op==='receive'&&+f.dataset.offered!==r.offered)throw Error('Handoff changed. Reopen this booking.');
+   const {outgoing,incoming,approved,offered}=r;
+   await change('relay',{op,outgoing,incoming,approved,offered,inspect:!!p.inspect,parts:present(o,p),photo:await upload(p.photos,true)},null,op==='pass'?'Waiting for the next borrower.':'Transfer complete.');break;
+  }
+  case 'confirm':await change('change',{id,op,code:p.code,inspect:!!p.inspect,parts:present(order(id),p),photo:await upload(p.photos,true)},null,'Exchange confirmed.');break;
   case 'counter':await change('change',{id,op,offer:+p.offer},null,'Counteroffer sent.');break;
   case 'review':await change('review',{id,body:p.body,rating:+p.rating},null,'Review posted.');break;
   case 'chat':await change('chat',{item:+args[0],to:+args[1],body:p.body});$('input[name=body]')?.focus();break;
@@ -940,6 +1092,7 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)concealAll(
 document.addEventListener('change',e=>{if(e.target.closest('.password-field'))refreshRules(e.target.form)});
 document.addEventListener('input',e=>{
  if(e.target.closest('.password-field'))refreshRules(e.target.form);
+ if(e.target.form?.dataset.form?.match(/^(need|pass|receive)/))e.target.form.dataset.editing='yes';
  if(route==='compare')costs();if(route==='item')breakdown();
  if(route==='kit'&&e.target.closest('form'))$('#kit-results').innerHTML=hint('Find kits to update your matches.');
 });
@@ -958,22 +1111,31 @@ window.addEventListener('hashchange',()=>{close();if(d)render();if(pendingBackup
 window.addEventListener('online',()=>{if(!d)location.reload();else poll()});
 window.addEventListener('offline',()=>toast('Offline · changes require a connection.'));
 async function poll(){
- if(!me||d.sample||document.hidden||modal.open||Date.now()-lastPoll<3000||!navigator.onLine||$('[data-busy]'))return;
+ if(d?.sample){
+  if(d.notices.some(n=>n.deadline<=Date.now())&&!modal.open&&!$('[data-editing]')){await sync();render(false)}
+  return;
+ }
+ if(!me||document.hidden||modal.open||Date.now()-lastPoll<3000||!navigator.onLine||$('[data-busy]'))return;
  const old=d;
  try{
-  const next=await call(d.hosted?'state?revision='+d.revision+'&viewer='+me.id:'state');
+  const clock=Date.now();
+  const expires=old.notices.some(n=>n.deadline<=clock)||old.needs.some(n=>n.status==='open'&&n.deadline<=clock&&n.deadline>timedRefresh);
+  const rescan=expires||clock-timedRefresh>=60000&&(old.relays?.length||route==='insights'||me.match_alerts);
+  if(rescan)timedRefresh=clock;
+  const next=await call(d.hosted&&!rescan?'state?revision='+d.revision+'&viewer='+me.id:'state');
   if(next.unchanged){lastPoll=Date.now();return}
   if(old!==d||modal.open||$('[data-busy]'))return;
   d=next;me=d.me;lastPoll=Date.now();
   if(!me||me.id!==old.me?.id){redirect='';go(me?'home':'signin');return}
-  if(d.me.alerts&&d.notices[0]?.id> (old.notices[0]?.id||0))toast(d.notices[0].text);
+  const fresh=d.notices.find(n=>!n.seen&&!old.notices.some(previous=>previous.id===n.id));
+  if(fresh&&(d.me.alerts||fresh.deadline))toast(fresh.text);
   const changed=k=>JSON.stringify(old[k])!==JSON.stringify(d[k]);
   if(changed('me')&&route==='account'){render(false);return}
   if(route==='chat'&&changed('messages')){
     const box=$('#messages');box.innerHTML=messageList();box.scrollTop=box.scrollHeight;
     await call('read',{item:+args[0],from:+args[1]});
   }
-  if(!document.activeElement?.matches('input,textarea,select')&&['activity','order','home','inbox','notifications','admin','relay','explore'].includes(route)&&['orders','items','notices','messages','cases','slots','pending','reports','members','audit','transactions','me','needs','offers'].some(changed))render(false);
+  if(!$('[data-editing]')&&!document.activeElement?.matches('input,textarea,select')&&['activity','order','home','inbox','notifications','admin','relay','explore','urgent','insights'].includes(route)&&((rescan&&['order','relay','insights','urgent'].includes(route))||['relays','demand','orders','items','notices','messages','cases','slots','pending','reports','members','audit','transactions','me','needs','offers'].some(changed)))render(false);
   else if($('.account')&&(changed('notices')||changed('messages')))$('header').outerHTML=nav();
  }catch{}
 }

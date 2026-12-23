@@ -1,3 +1,4 @@
+import {matchRequests} from './matching.js';
 // Browser-only fictional inventory. No campus sessions or network writes.
 const inventory=[
  [16,'Studio headphones','Electronics','rent',90,300,'Library steps',2,'Wireless over-ear headphones in ivory. Hard case and USB-C cable included. Please check both ear cups before pickup.',2400],
@@ -23,6 +24,30 @@ export function createSample(){
    id:i+1,title,category,mode,price,deposit,spot,owner,description,buy,status:'live',condition:'Good',maxdays:mode==='free'?2:14,created:now-i*1000,relay:pic===0,
    photos:(pic===16?[16,17,18]:[pic]).map(p=>'/media/'+p+'.webp')
   })),reviews:[],notices:[],messages:[],slots:[],saved:[],sessions:[{}],needs:[],offers:[],orders:[],cases:[],audit:[]};
+ // Fictional examples use the same alert filter and views as campus accounts.
+ const day=86400000;
+ data.items.push({...data.items[1],id:14,title:'Arduino starter board',owner:1,reference_price:680,accessories:'USB cable'});
+ data.me.match_alerts=0;
+ const book={mode:'rent',owner:2,guest:1,spot:'Library steps',fee:40,deposit:250,created:now-day,updated:now-day,kit:'',status:'completed',start:now-day,end:now-3600000};
+ data.orders=[
+  {...book,id:1,item:1,fee:90,deposit:300,reference_price:2400},
+  {...book,id:2,item:14,guest:3,owner:1,fee:50,deposit:150,spot:'Innovation lab'},
+  {...book,id:3,item:7,status:'approved',accessories:'Slide cover',reference_price:850,start:now,end:now+3600000,updated:now}
+ ];
+ data.slots=[{item:7,start:now,end:now+3600000,status:'approved',mode:'rent'}];
+ data.relays=[{outgoing:80,incoming:3,meet:now,finish:now+3600000,sender:3,receiver:1,offered:now,approved:now-60000,parts:'["Slide cover"]'}];
+ data.needs=['Arduino board','Soldering iron','Arduino starter board','Tripod'].map((title,j)=>({id:j+1,user:j%2+2,category:j===3?'Cameras':'Lab & tools',title,budget:80,spot:'Library steps',created:now-j*60000,deadline:now+3600000,status:'open'}));
+ data.needs.push(...['Arduino Uno','Multimeter','Camera','Camera tripod','Microscope','USB microscope','Jumper wires','Hot glue gun'].map((title,j)=>({id:j+5,user:2,category:title.startsWith('Camera')?'Cameras':'Lab & tools',title,created:now-day*2,deadline:now-day,status:'open'})));
+ const read=()=>{
+  const out=structuredClone(data),clock=Date.now();
+  out.demand=[...new Set(out.needs.map(n=>n.category))].map(category=>{
+   const rows=out.needs.filter(n=>n.category===category),active=rows.filter(n=>n.status==='open'&&n.deadline>clock).length;
+   return {category,active,missed:rows.length-active};
+  });
+  out.needs=out.needs.filter(n=>n.user===1||n.status==='open'&&n.deadline>clock);
+  matchRequests(out,clock);
+  return out;
+ };
  const request=(b,kit='')=>{
   const i=data.items.find(i=>i.id===b.item),id=data.orders.length+1;
   const fee=b.mode==='sell'?b.offer:i.price*Math.ceil((b.end-b.start)/86400000);
@@ -32,12 +57,24 @@ export function createSample(){
  };
  return (op,b)=>{
   switch(op.split('?')[0]){
-   case 'state':return structuredClone(data);
+   case 'state':return read();
+   case 'matches':data.me.match_alerts=+b.on;break;
+   case 'offer':data.offers.push({...b,id:data.offers.length+1,owner:1});break;
+   case 'relay':{
+    const relay=data.relays[0];
+    if(!relay)throw Error('This handoff is over.');
+    if(b.op==='receive'&&b.inspect){
+     const o=data.orders.find(r=>r.id===relay.incoming);
+     Object.assign(o,{status:'active',picked:Date.now(),pickup_parts:relay.parts});
+     data.slots[0].status='active';
+    }
+    data.relays=[];break;
+   }
    case 'save':data.saved=b.on?[...new Set([...data.saved,b.id])]:data.saved.filter(x=>x!==b.id);break;
    case 'request':return request(b);
    case 'kit':return {ids:b.items.map(i=>request({...b,item:i.id,mode:i.mode},'sample').id)};
    case 'change':if(b.op==='cancel'){data.orders.find(o=>o.id===b.id).status='cancelled';break}throw Error('Practice requests cannot be collected.');
-   case 'read':break;
+   case 'read':if(b.matches)data.me.match_seen=JSON.stringify(b.matches);break;
    case 'chat':data.messages.push({id:data.messages.length+1,item:b.item,sender:1,recipient:b.to,body:b.body,created:Date.now(),seen:1});break;
    case 'need':data.needs.unshift({...b,id:data.needs.length+1,user:1,status:'open',created:Date.now()});break;
    case 'close':data.needs.find(n=>n.id===b.id).status='closed';break;

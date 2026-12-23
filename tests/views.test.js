@@ -62,3 +62,25 @@ test('student content is escaped in listings, profiles and chat',()=>{
   assert.ok(!html.includes(text));assert.ok(html.includes('&lt;img'),page);
  }
 });
+
+test('One estimated purchase per item, every fee, no deposits or missing prices',()=>{
+ const calc=vm.runInNewContext(source+'\nsavings',{document:{querySelector:()=>({addEventListener(){}})}});
+ const stats=calc([{item:1,fee:20,reference_price:100,deposit:200,created:2},{item:1,fee:10,reference_price:150,created:3},{item:2,fee:70,created:4}]);
+ assert.equal(stats.total,70);assert.equal(stats.rows.length,2);assert.equal(stats.covered,1);
+ assert.equal(calc([{item:1,fee:120,reference_price:100}]).total,-20);
+});
+test('Practice login supports alerts, transfer and demand views without writes to campus',async()=>{
+ const {render}=views(),{createSample}=await import('../public/sample.js');
+ const demo=createSample();
+ const view=page=>render(demo('state'),page);
+ for(const page of ['home','relay','urgent','insights','photos','order/3','activity','notifications']){
+  assert.doesNotMatch(view(page),/undefined|\[object Object\]|NaN|Page unavailable|<svg [^>]+><\/svg>/,page);
+ }
+ assert.match(view('order/3'),/Confirm receipt/);
+ demo('relay',{op:'receive',inspect:true});
+ assert.doesNotMatch(view('order/3'),/Confirm receipt/);
+ assert.match(view('insights'),/₹2,310/);
+ demo('matches',{on:true});
+ assert.match(view('notifications'),/Urgent match/);
+ assert.match(view('urgent'),/Matches your listing/);
+});

@@ -20,7 +20,7 @@ const lib=join(root,'vendor/QRCode');
 const encoder=readdirSync(lib).filter(f=>f.endsWith('.js')).map(name=>
  JSON.stringify('./'+name.slice(0,-3))+':(module,require)=>{\n'+readFileSync(join(lib,name),'utf8')+'\n}'
 ).join(',\n');
-const parts=['store','accounts','market','worker'].map(name=>readFileSync(join(root,'cloud',name+'.mjs'),'utf8')
+const parts=['matching','store','accounts','market','worker'].map(name=>readFileSync(name==='matching'?join(root,'public/matching.js'):join(root,'cloud',name+'.mjs'),'utf8')
  .replace(/^(?:import .*|export \{.*)$/gm,'').replace(/^export function /gm,'function '));
 const code=[
  'const qrModules={'+encoder+'},cache={};',

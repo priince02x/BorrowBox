@@ -40,6 +40,13 @@ The GitHub Pages client holds its live session in page memory. Reloading or clos
 
 Search, save, list, make offers, message the other party and request dates. Smart Kit compares the rental cost and pickup locations for parts from multiple owners. Campus Relay supports consecutive time slots. Pickup and return use separate time-limited codes with optional condition photos. Settle payments and deposit refunds directly with the other student.
 
+### Campus tools
+
+- **Campus Relay** lets the owner link two approved rental slots up to an hour apart once the first loan is active. At the same public pickup point, the outgoing student submits the condition record and the incoming student confirms receipt within ten minutes. Both steps must take place within 30 minutes of the next start, before its end. The two orders change together. Cancel a handoff to use the usual owner codes.
+- **Urgent requests** offers opt-in, in-app alerts. While the app is open, the server checks title keywords, category, budget, campus and one-day availability. Alerts disappear when offered, closed, expired or no longer eligible. The heatmap compares outstanding requests with 24-hour inventory. Missed demand covers closed or expired requests without a booking over the last 30 days.
+- **Demand & impact** counts completed loans, distinct borrowed items, rental income and sales separately. Savings count the first recorded comparable purchase price once per item, then subtract all its loan fees. Listings without a reference or sale price are excluded. Reference prices come from owners and are estimates.
+- **Photo check** runs a nearest-neighbour anomaly detector in the browser. Use matching camera angles. It can miss changes or highlight shadows. The standalone tool never uploads images. A booking can store evidence photos and accessory checks. During a direct handoff the photo is shared with the owner and both borrowers. An administrator can inspect evidence for reported disputes. There are no automated fees, moderation decisions or money transfers.
+
 ## Development
 
 Use Node.js 24 or newer. Run `npm test` for local tests with disposable databases. The production release is built by `node cloud/build.mjs <worker-project-directory>`. The Worker serves the same app and exposes the API. The GitHub Pages entry loads the frontend from `public/` and talks to that API over HTTPS.

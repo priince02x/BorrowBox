@@ -1,10 +1,12 @@
+import {matchRequests} from '../public/matching.js';
 // The hosted backend uses the same campus rules as the single-server edition.
 // A request buffers writes, then commits them in one revision-checked database batch.
 export function marketplace(ctx, QRCode) {
  const {one,all,run,str,num,token,hash,check,issue,cleanEmail,randomInt,sidForCode,legacy}=ctx;
 const day=86400000, hour=3600000;
+const categories=['Electronics','Books','Lab & tools','Cameras','Hostel','Sports','Clothing','Other'];
 const live="('approved','active','disputed')";
-const role=async (uid)=>await one('SELECT id,name,email,admin,joined,about,alerts,verification,review_note,flagged,flag_note,branch,grad,college,campus_key,phone,(totp IS NOT NULL) AS mfa FROM users WHERE id=? AND suspended=0',uid);
+const role=async (uid)=>await one('SELECT id,name,email,admin,joined,about,alerts,match_alerts,match_seen,verification,review_note,flagged,flag_note,branch,grad,college,campus_key,phone,(totp IS NOT NULL) AS mfa FROM users WHERE id=? AND suspended=0',uid);
 function signal(uid,text,link){
  run('INSERT INTO notices(user,text,link,created) VALUES(?,?,?,?)',uid,text,link,Date.now());
 }
@@ -41,18 +43,20 @@ async function saveItem(uid,b){
  if(old)check(['live','paused'].includes(old.status)&&!await one(`SELECT 1 FROM orders WHERE item=? AND status IN ('pending','counter','approved','active','disputed')`,old.id),'Finish or decline open requests before editing.',409);
  const {mode,category,condition,photos}=b;
  check(['sell','rent','free'].includes(mode));
- check(['Electronics','Books','Lab & tools','Cameras','Hostel','Sports','Clothing','Other'].includes(category));
+ check(categories.includes(category));
  check(['Like new','Good','Fair'].includes(condition));
  check(Array.isArray(photos)&&photos.length>=1&&photos.length<=5,'Include 1–5 photos.');
  for(const p of photos)if(!old?.photos.includes(p))await uploaded(uid,p);
+ const extras=[...new Set(str(b.accessories,0,240).split(',').map(v=>v.trim()).filter(Boolean))];
+ check(extras.length<=8&&extras.every(v=>v.length<=40),'Include up to eight accessories, each under 41 characters.');
  const values=[str(b.title,3,65),category,str(b.description,5,700),JSON.stringify(photos),str(b.spot,2,55),condition,mode,
  mode==='free'?0:num(b.price,1,100000),mode==='rent'?num(b.deposit,0,100000):0,mode==='rent'?num(b.buy||0,0,100000):0,
- +(!!b.relay&&mode==='rent'),mode==='sell'?1:num(b.maxdays,1,90)];
+ +(!!b.relay&&mode==='rent'),mode==='sell'?1:num(b.maxdays,1,90),extras.join(','),num(b.reference_price||0,0,1000000)];
  if(old){
-   run('UPDATE items SET title=?,category=?,description=?,photos=?,spot=?,condition=?,mode=?,price=?,deposit=?,buy=?,relay=?,maxdays=? WHERE id=?',...values,old.id);
+   run('UPDATE items SET title=?,category=?,description=?,photos=?,spot=?,condition=?,mode=?,price=?,deposit=?,buy=?,relay=?,maxdays=?,accessories=?,reference_price=? WHERE id=?',...values,old.id);
    return {id:old.id};
  }
- const id=run('INSERT INTO items(title,category,description,photos,spot,condition,mode,price,deposit,buy,relay,maxdays,owner,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',...values,uid,Date.now()).lastInsertRowid;
+ const id=run('INSERT INTO items(title,category,description,photos,spot,condition,mode,price,deposit,buy,relay,maxdays,accessories,reference_price,owner,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',...values,uid,Date.now()).lastInsertRowid;
  return {id};
 }
 async function conflict(item,mode,start,end,except=0){
@@ -73,19 +77,28 @@ async function request(uid,b,kit=''){
  const fee=mode==='sell'?num(b.offer,1,i.mode==='sell'?i.price:i.buy):Math.ceil((end-start)/day)*i.price;
  const deposit=mode==='rent'?i.deposit:0;
  if(b.total!=null)check(b.total===fee+deposit,'Price changed. Refresh the listing.',409);
- const id=run('INSERT INTO orders(item,guest,owner,mode,start,end,spot,fee,deposit,comment,created,updated,kit) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
- i.id,uid,i.owner,mode,start,end,i.spot,fee,deposit,str(b.comment,0,400),now,now,kit).lastInsertRowid;
+ const id=run('INSERT INTO orders(item,guest,owner,mode,start,end,spot,fee,deposit,comment,created,updated,kit,accessories,reference_price) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+ i.id,uid,i.owner,mode,start,end,i.spot,fee,deposit,str(b.comment,0,400),now,now,kit,i.accessories,i.reference_price||i.buy||0).lastInsertRowid;
  signal(i.owner,'New request for '+i.title,'order/'+id);
  return {id};
+}
+function checkedParts(o,b){
+ const list=o.accessories.split(',').filter(Boolean);
+ if(!list.length)return null;
+ check(Array.isArray(b.parts)&&b.parts.length<=list.length&&b.parts.every(t=>list.includes(t)),'Review the accessories with the other student.');
+ return JSON.stringify(list.filter(t=>b.parts.includes(t)));
 }
 async function change(uid,b){
  const o=await orderOf(b.id,uid),owner=uid===o.owner,i=await itemOf(o.item);
  const other=owner?o.guest:o.owner,now=Date.now(),op=b.op;
  let state;
  if(o.status==='approved'&&op!=='cancel')check(trusted(await role(o.guest))&&trusted(await role(o.owner)),'Pickup paused. Contact support.',403);
+ if(['code','confirm'].includes(op))check(!await one('SELECT 1 FROM relays WHERE (outgoing=? OR incoming=?) AND completed IS NULL',o.id,o.id),'Cancel the direct handoff before using an owner code.',409);
  if(op==='cancel'){
+   clearRelay(o.id);
    check(['pending','counter','approved'].includes(o.status),'Booking cannot be cancelled now.');
    state=owner?'declined':'cancelled';
+   run("UPDATE needs SET booking=NULL,status='open' WHERE booking=? AND deadline>?",o.id,now);
  }else if(op==='counter'){
    check(o.mode==='sell'&&owner&&o.status==='pending','Counteroffer unavailable.');
    run('UPDATE orders SET counter=? WHERE id=?',num(b.offer,1,i.mode==='sell'?i.price:i.buy),o.id);
@@ -114,7 +127,7 @@ async function change(uid,b){
    const photo=b.photo?await uploaded(uid,b.photo,'evidence'):'';
    if(o.status==='approved'){
      check(o.end>now&&i.status!=='blocked'&&!await one("SELECT 1 FROM orders WHERE item=? AND status IN ('active','disputed')",i.id),'Item is still out or unavailable.');
-     run('UPDATE orders SET picked=?,before=? WHERE id=?',now,photo,o.id);
+     run('UPDATE orders SET picked=?,before=?,pickup_parts=? WHERE id=?',now,photo,checkedParts(o,b),o.id);
      state=o.mode==='sell'?'completed':'active';
      if(o.mode==='sell'){
        run("UPDATE items SET status='sold' WHERE id=?",i.id);
@@ -122,7 +135,7 @@ async function change(uid,b){
        run("UPDATE orders SET status='declined',updated=? WHERE item=? AND status IN ('pending','counter')",now,i.id);
      }
    }else{
-     run('UPDATE orders SET returned=?,after=? WHERE id=?',now,photo,o.id);
+     run('UPDATE orders SET returned=?,after=?,return_parts=? WHERE id=?',now,photo,checkedParts(o,b),o.id);
      state='completed';
    }
  }else check(false,'Unknown action.');
@@ -130,6 +143,57 @@ async function change(uid,b){
  signal(other,i.title+' · '+(state==='counter'?'New counteroffer':state),'order/'+o.id);
  log(uid,`Booking #${o.id} · ${state}`);
  return {id:o.id};
+}
+function clearRelay(id){
+ run('DELETE FROM relays WHERE (outgoing=? OR incoming=?) AND completed IS NULL',id,id);
+}
+async function handoff(uid,b){
+ const now=Date.now(),a=await one('SELECT * FROM orders WHERE id=?',num(b.outgoing));
+ const r=await one('SELECT * FROM relays WHERE outgoing=? AND completed IS NULL',b.outgoing);
+ const z=await one('SELECT * FROM orders WHERE id=?',num(b.incoming));
+ check(a&&z&&a.owner===z.owner&&a.item===z.item&&a.guest!==z.guest&&[a.owner,a.guest,z.guest].includes(uid),'Handoff unavailable.',404);
+ check(a.status==='active'&&z.status==='approved'&&a.mode==='rent'&&z.mode==='rent'&&z.start>=a.end&&z.start<=a.end+hour,'Choose adjacent confirmed loans.',409);
+ const i=await itemOf(a.item);
+ const tell=text=>{
+  for(const x of [a.owner,a.guest,z.guest])if(x!==uid)signal(x,i.title+' · '+text,'order/'+(x===z.guest?z.id:a.id));
+ };
+ if(b.op!=='approve')check(r&&r.incoming===z.id&&r.approved===b.approved,'This handoff has changed.',409);
+ if(b.op==='cancel'){
+  clearRelay(a.id);
+  tell('Direct handoff cancelled. Meet the owner instead.');
+  log(uid,'Cancelled handoff #'+a.id);
+  return {};
+ }
+ const members=await Promise.all([a.owner,a.guest,z.guest].map(role));
+ check(members.every(m=>trusted(m)&&sameCampus(m))&&i.status==='live'&&i.relay,'This item cannot be passed directly.',403);
+ check(now<z.end&&now<=z.start+hour/2,'Handoff window closed. Cancel and meet the owner.');
+ if(b.op==='approve'){
+  check(a.owner===uid,'Only the owner can approve a handoff.',403);
+  check(!r&&!await one("SELECT 1 FROM orders WHERE item=? AND id NOT IN (?,?) AND status IN ('approved','active','disputed') AND start<? AND end>?",a.item,a.id,z.id,z.start,a.end),'Check the next booking.',409);
+  run('INSERT INTO relays(outgoing,incoming,approved) VALUES(?,?,?)',a.id,z.id,now);
+  run('UPDATE orders SET issued=NULL,until=NULL WHERE id IN (?,?)',a.id,z.id);
+  tell('Owner approved a direct handoff at '+a.spot);
+ }else{
+  check(now>=z.start-hour/2,'Meet within 30 minutes of the next slot.');
+  check(b.inspect===true,'Confirm the item, fees and deposit first.');
+  if(b.op==='pass'){
+   check(uid===a.guest,'Only the current borrower can start.',403);
+   check(!r.offered||now>=r.offered+600000,'Waiting for the next borrower.',409);
+   const photo=b.photo?await uploaded(uid,b.photo,'evidence'):'';
+   run('UPDATE relays SET offered=?,photo=?,parts=? WHERE outgoing=?',now,photo,checkedParts(a,b),a.id);
+   signal(z.guest,i.title+' · Inspect and confirm receipt in person.','order/'+z.id);
+  }else{
+   check(uid===z.guest&&b.op==='receive','Only the next borrower can accept.',403);
+   check(r.offered&&r.offered===b.offered&&now<r.offered+600000,'Ask the current borrower to confirm again.',409);
+   check(!await one("SELECT 1 FROM orders WHERE item=? AND id<>? AND status IN ('active','disputed')",a.item,a.id),'Resolve other active loans first.',409);
+   run("UPDATE orders SET status='completed',returned=?,after=?,return_parts=?,updated=?,issued=NULL,until=NULL WHERE id=?",now,r.photo,r.parts,now,a.id);
+   run("UPDATE orders SET status='active',picked=?,before=?,pickup_parts=?,updated=?,issued=NULL,until=NULL WHERE id=?",now,r.photo,r.parts,now,z.id);
+   run('UPDATE relays SET completed=? WHERE outgoing=?',now,a.id);
+   tell('Direct handoff confirmed by both borrowers.');
+  }
+ }
+ log(uid,'Handoff #'+a.id+' to #'+z.id+' · '+b.op);
+ return {};
 }
 async function sendMessage(uid,b){
  const i=await itemOf(b.item),to=num(b.to);
@@ -147,6 +211,7 @@ async function support(uid,b){
  if(o){
    check(['active','completed'].includes(o.status),'Report active or completed exchanges here.');
    check(!await one("SELECT id FROM cases WHERE booking=? AND status='open'",o.id),'A case is already open.');
+   clearRelay(o.id);
    if(o.status==='active')run("UPDATE orders SET status='disputed',issued=NULL WHERE id=?",o.id);
    signal(o.guest===uid?o.owner:o.guest,'An issue was reported.','order/'+o.id);
  }
@@ -216,7 +281,7 @@ async function action(uid,method,b,sid){
   viewer={...me,moderating:me.admin&&method==='admin'};
   const now=Date.now();
   if(!trusted(me)){
-   const existing=method==='change'&&(b.op==='cancel'||((await orderOf(b.id,uid)).status==='active'&&['code','confirm'].includes(b.op)));
+   const existing=method==='relay'&&b.op==='cancel'||method==='change'&&(b.op==='cancel'||((await orderOf(b.id,uid)).status==='active'&&['code','confirm'].includes(b.op)));
    check(existing||['save','read','case','profile','revoke','delete'].includes(method),'Trading requires an approved student ID and an unrestricted account.',403);
   }
   switch(method){
@@ -260,21 +325,34 @@ async function action(uid,method,b,sid){
     run('INSERT INTO replacements VALUES (?,?)',old.id,id);
     return {id};
    }
+   case 'relay':return await handoff(uid,b);
    case 'change':return await change(uid,b);
    case 'chat':return await sendMessage(uid,b);
+   case 'matches':{
+    check(typeof b.on==='boolean');
+    run('UPDATE users SET match_alerts=? WHERE id=?',+b.on,uid);
+    break;
+   }
    case 'read':{
     if(b.item)run('UPDATE messages SET seen=1 WHERE recipient=? AND sender=? AND item=?',uid,num(b.from),num(b.item));
-    else run('UPDATE notices SET seen=1 WHERE user=?',uid);
+    else {
+     run('UPDATE notices SET seen=1 WHERE user=?',uid);
+     if(Array.isArray(b.matches))run('UPDATE users SET match_seen=? WHERE id=?',JSON.stringify(b.matches.filter(Number.isSafeInteger).slice(0,500)),uid);
+    }
     break;
    }
    case 'need':{
     check(num(b.deadline)>now&&b.deadline<now+day*14,'Select a deadline in the next 14 days.');
-    const id=run('INSERT INTO needs(user,title,budget,spot,deadline,created) VALUES(?,?,?,?,?,?)',uid,str(b.title,2,65),num(b.budget,0,100000),str(b.spot,2,55),b.deadline,now).lastInsertRowid;
+    const category=b.category||'Other';
+    check(categories.includes(category),'Choose a category.');
+    const id=run('INSERT INTO needs(user,title,budget,spot,deadline,created,category) VALUES(?,?,?,?,?,?,?)',uid,str(b.title,2,65),num(b.budget,0,100000),str(b.spot,2,55),b.deadline,now,category).lastInsertRowid;
     return {id};
    }
    case 'offer':{
     const i=await itemOf(b.item), n=await one('SELECT * FROM needs WHERE id=?',num(b.need));
     check(n&&sameCampus(await role(n.user))&&n.user!==uid&&i.owner===uid&&i.status==='live'&&n.status==='open'&&n.deadline>now&&i.mode!=='sell'&&n.budget>=i.price,'Offer does not match this request.');
+    const start=Math.min(n.deadline,now+hour);
+    check(trusted(await role(n.user))&&(n.category==='Other'||i.category===n.category)&&!await conflict(i.id,i.mode,start,start+day),'No matching one-day slot available.',409);
     check(!await one('SELECT 1 FROM offers WHERE need=? AND item=?',n.id,i.id),'Already offered.');
     run('INSERT INTO offers(need,owner,item) VALUES(?,?,?)',n.id,uid,i.id);
     signal(n.user,'New offer · '+n.title,'urgent');break;
@@ -282,15 +360,16 @@ async function action(uid,method,b,sid){
    case 'close':{
     const n=await one("SELECT * FROM needs WHERE user=? AND id=? AND status='open'",uid,num(b.id));
     check(n,'Request has closed.');
+    let booking=null;
     if(b.offer){
      const f=await one('SELECT * FROM offers WHERE id=? AND need=?',num(b.offer),n.id);
      check(n.deadline>now&&f,'Offer expired.');
      const i=await itemOf(f.item);
      check(i.price<=n.budget&&i.mode!=='sell','Listing details have changed.');
      const start=Math.min(n.deadline,now+hour);
-     await request(uid,{item:i.id,start,end:start+day,mode:i.mode,comment:'Urgent · '+n.title,total:b.total});
+     booking=(await request(uid,{item:i.id,start,end:start+day,mode:i.mode,comment:'Urgent · '+n.title,total:b.total})).id;
     }
-    run("UPDATE needs SET status='closed' WHERE id=?",n.id);break;
+    run("UPDATE needs SET status='closed',booking=? WHERE id=?",booking,n.id);break;
    }
    case 'review':{
     const o=await orderOf(b.id,uid);
@@ -351,14 +430,26 @@ async function state(uid){
  select('slots',`SELECT item,start,end,status,mode FROM orders WHERE status IN ${live} AND (? OR owner IN (SELECT id FROM users WHERE COALESCE(campus_key,?)=?)) ORDER BY start`,+admin,legacy.key,scope);
 
  select('saved','SELECT s.item FROM saves s JOIN items i ON s.item=i.id JOIN users u ON u.id=i.owner WHERE s.user=? AND COALESCE(u.campus_key,?)=?',uid,legacy.key,scope);
- select('orders',`SELECT id,item,owner,guest,start,end,mode,spot,fee,deposit,status,comment,created,updated,kit,picked,returned,before,after,counter,resolution,
+ select('orders',`SELECT id,item,owner,guest,start,end,mode,spot,fee,deposit,status,comment,created,updated,kit,picked,returned,before,after,counter,resolution,accessories,reference_price,pickup_parts,return_parts,
  CASE WHEN guest=? THEN (SELECT replacement FROM replacements WHERE previous=orders.id) END AS replacement
  FROM orders WHERE owner=? OR guest=? ORDER BY updated DESC`,uid,uid,uid);
+ select('relays',`SELECT r.*,a.guest AS sender,z.guest AS receiver,z.start AS meet,z.end AS finish
+ FROM relays r JOIN orders a ON a.id=r.outgoing JOIN orders z ON z.id=r.incoming
+ WHERE r.completed IS NULL AND (a.owner=? OR a.guest=? OR z.guest=?)`,uid,uid,uid);
  select('messages','SELECT * FROM messages WHERE sender=? OR recipient=? ORDER BY id DESC LIMIT 1000',uid,uid);
  select('notices','SELECT * FROM notices WHERE user=? ORDER BY id DESC LIMIT 80',uid);
  select('needs',"SELECT * FROM needs WHERE ((status='open' AND deadline>?) OR user=?) AND (? OR user IN (SELECT id FROM users WHERE COALESCE(campus_key,?)=?)) ORDER BY id DESC",now,uid,+admin,legacy.key,scope);
+ select('demand',`SELECT n.category,
+ SUM(CASE WHEN n.status='open' AND n.deadline>? THEN 1 ELSE 0 END) AS active,
+ SUM(CASE WHEN (n.deadline<=? OR n.status='closed') AND (o.id IS NULL OR o.status IN ('declined','cancelled')) THEN 1 ELSE 0 END) AS missed,
+ SUM(CASE WHEN o.status='pending' THEN 1 ELSE 0 END) AS waiting,
+ SUM(CASE WHEN o.status IN ('approved','active','completed','disputed') THEN 1 ELSE 0 END) AS filled
+ FROM needs n JOIN users u ON u.id=n.user LEFT JOIN orders o ON o.id=n.booking
+ WHERE n.created>=? AND (? OR COALESCE(u.campus_key,?)=?) GROUP BY n.category`,now,now,now-day*30,+admin,legacy.key,scope);
  select('offers','SELECT * FROM offers WHERE owner=? OR need IN (SELECT id FROM needs WHERE user=?)',uid,uid);
- select('cases','SELECT * FROM cases WHERE user=? OR ? ORDER BY updated DESC',uid,+admin);
+ if(admin)select('cases',`SELECT c.*,o.before,o.after,o.accessories,o.pickup_parts,o.return_parts
+   FROM cases c LEFT JOIN orders o ON c.booking=o.id ORDER BY c.updated DESC`);
+ else select('cases','SELECT * FROM cases WHERE user=? ORDER BY updated DESC',uid);
  select('sessions','SELECT device,expires FROM sessions WHERE user=? AND expires>?',uid,now);
  if(admin)select('audit','SELECT * FROM audit ORDER BY id DESC LIMIT 100');
 
@@ -375,6 +466,7 @@ async function state(uid){
   i.photos=JSON.parse(i.photos);
   if(blocked.has(i.owner)&&i.status==='live')i.status='paused';
  });
+ matchRequests(out,now);
  if(admin)out.members.forEach(m=>{if(m.admin)m.college='All campuses'});
  if(!admin)out.members.forEach(m=>delete m.suspended);
  out.saved=out.saved.map(r=>r.item);
