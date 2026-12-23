@@ -25,3 +25,19 @@ test('Unrelated photos or flat frames need human inspection',()=>{
  assert.ok(comparePair(frame(sample),frame(()=>130)).reason);
  assert.ok(comparePair(frame(sample),frame((x,y)=>(x*y)%240)).reason);
 });
+
+test('Photo analysis uses a short-lived worker and recovers if worker creation fails',async t=>{
+ const {analysePair}=require('../public/condition.js');
+ const original=globalThis.Worker;
+ t.after(()=>{if(original)globalThis.Worker=original;else delete globalThis.Worker});
+ let ended=0;
+ globalThis.Worker=class{
+  postMessage({before,after}){this.onmessage({data:comparePair(before,after)})}
+  terminate(){ended++}
+ };
+ const a=frame(sample),b=frame((x,y)=>x>20&&x<42&&y>30&&y<56?230:sample(x,y));
+ const expected=comparePair(a,b);
+ assert.deepEqual(await analysePair(a,b),expected);assert.equal(ended,1);
+ globalThis.Worker=class{constructor(){throw Error('Worker unavailable')}};
+ assert.deepEqual(await analysePair(a,b),expected);
+});

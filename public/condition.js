@@ -47,9 +47,24 @@ export function comparePair(before,after){
  const baseline=median(tiles.map(t=>t.delta));
  if(baseline>19||tiles.filter(t=>t.delta>32).length>tiles.length*.32)return retry('The angle, lighting or scene changed too much. Match the pickup photo and try again.');
  const spread=median(tiles.map(t=>Math.abs(t.delta-baseline)));
- for(const t of tiles){
-  const distances=tiles.map(other=>Math.hypot(...other.vector.map((v,i)=>v-t.vector[i]))).sort((u,v)=>u-v);
-  t.score=distances[24];
+ // Score each pair once. Only the 25 nearest distances (including self)
+ // affect the result. Keep squared values until the final threshold.
+ const k=25,nearest=tiles.map(()=>new Float64Array(k).fill(Infinity));
+ function insert(row,value){
+  if(value>=row[k-1])return;
+  let j=k-1;
+  while(j>0&&row[j-1]>value){row[j]=row[j-1];j--}
+  row[j]=value;
+ }
+ for(let i=0;i<tiles.length;i++){
+  const a=tiles[i].vector;
+  insert(nearest[i],0);
+  for(let j=i+1;j<tiles.length;j++){
+   const b=tiles[j].vector;
+   const r=(a[0]-b[0])**2+(a[1]-b[1])**2+(a[2]-b[2])**2+(a[3]-b[3])**2;
+   insert(nearest[i],r);insert(nearest[j],r);
+  }
+  tiles[i].score=Math.sqrt(nearest[i][k-1]);
  }
  const typical=median(tiles.map(t=>t.score));
  const flags=tiles.filter(t=>t.delta>Math.max(16,baseline+5*spread)&&t.score>Math.max(10,typical*3)).map(t=>({x:t.x/side,y:t.y/side,size:cell/side}));
@@ -67,5 +82,23 @@ export function inspectImages(first,last){
  };
  const ratio=i=>(i.naturalWidth||i.width)/(i.naturalHeight||i.height);
  if(Math.abs(Math.log(ratio(first)/ratio(last)))>.12)return {flags:[],reason:'Use matching orientation and framing for both photos.'};
- return comparePair(snapshot(first),snapshot(last));
+ return analysePair(snapshot(first),snapshot(last));
+}
+
+// Keep the scoring loop off the animation thread where workers are available.
+// Use a single bounded job and release its memory on every exit path.
+export async function analysePair(before,after){
+ if(typeof Worker==='undefined')return comparePair(before,after);
+ let worker,limit;
+ try{
+  worker=new Worker(new URL('./condition-worker.js',import.meta.url),{type:'module'});
+  return await new Promise((resolve,reject)=>{
+   worker.onmessage=e=>resolve(e.data);
+   worker.onerror=e=>{e.preventDefault();reject()};
+   worker.onmessageerror=()=>reject();
+   limit=setTimeout(reject,10000);
+   worker.postMessage({before,after});
+  });
+ }catch{return comparePair(before,after)}
+ finally{clearTimeout(limit);worker?.terminate()}
 }

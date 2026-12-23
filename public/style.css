@@ -66,6 +66,7 @@ nav .selected{background:var(--tint);color:#183fcf;font-weight:600}
 .av2{background:#ffedce;color:#aa450c}.av3{background:#d4f2e6;color:#17674b}
 main,footer{width:min(89%,1296px);margin:auto}
 main{padding:48px 0;min-height:calc(100dvh - 190px);animation:appear .26s ease-out}
+main.refresh{animation:none}
 @keyframes appear{from{transform:translateY(4px);opacity:.6}to{transform:translateY(0);opacity:1}}
 footer{border-top:1px solid var(--line);padding:26px 0 38px;color:var(--muted);gap:24px;font-size:14px;flex-wrap:wrap}
 footer span{margin-right:auto}
@@ -156,7 +157,7 @@ textarea{min-height:105px;height:auto;resize:vertical;padding-top:12px}
 .upload{padding:20px 10px;text-align:center;align-items:center;position:relative;border:1.5px dashed #a0b4f0;background:#f4f7ff;border-radius:16px;color:#2544c9}
 .upload input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
 .upload:focus-within{outline:3px solid var(--blue)}
-#previews:empty{display:none}
+[data-previews]:empty{display:none}
 form .primary{min-height:52px}
 .auth{grid-template-columns:1.1fr 1fr;align-items:center;gap:7%}
 .auth-art{min-height:680px;height:78vh;display:flex;align-items:flex-end;border-radius:32px;padding:36px;background:url(./media/14.webp) center/cover}

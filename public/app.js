@@ -2,7 +2,7 @@ import sprites from './sprites.js';
 const $=s=>document.querySelector(s), $$=s=>Array.from(document.querySelectorAll(s));
 const root=$('#root'), modal=$('#modal');
 const hour=3600000,day=24*hour;
-let timedRefresh=0;
+let timedRefresh=0,mediaGeneration=0,scanTimer,countdownTimer,lastThread='',polling=false;
 let d,me,route,args,redirect='',timer,codeTimer,track,seq=0,lastPoll=0;
 const fmt=new Intl.NumberFormat('en-IN');
 const rupee=n=>'₹'+fmt.format(n);
@@ -43,7 +43,7 @@ function toast(t){
  $('#toast').textContent=t;$('#toast').className='show';clearTimeout(timer);timer=setTimeout(()=>$('#toast').className='',3500);
 }
 function close(){
- clearInterval(codeTimer);track?.getTracks().forEach(t=>t.stop());track=null;
+ clearInterval(codeTimer);stopScanner();
  modal.close();modal.innerHTML='';
 }
 function openModal(title,content){
@@ -54,10 +54,18 @@ modal.addEventListener('cancel',close);
 modal.addEventListener('click',e=>{if(e.target===modal&&e.clientX<modal.getBoundingClientRect().left)close()});
 const remote=$('meta[name=campus-api]')?.content||'';
 let session='',sample=null;
-const photoCache=new Map();
+const photoCache=new Map(),photoRequests=new Map();
 function forgetPhotos(){
  for(const v of photoCache.values())URL.revokeObjectURL(v);
  photoCache.clear();
+ photoRequests.clear();
+}
+function prunePhotos(){
+ if(!photoCache.size)return;
+ const visible=new Set($$('img[data-photo]').map(img=>img.dataset.photo));
+ for(const [key,url] of photoCache)if(!visible.has(key)){
+  URL.revokeObjectURL(url);photoCache.delete(key);
+ }
 }
 function markup(html){
  if(!remote)return html;
@@ -65,26 +73,37 @@ function markup(html){
 }
 async function loadPhoto(el){
  const key=el.dataset.photo,auth=session;
- if(!key||!/^\/photo\/[a-f0-9]{64}$/.test(key)||!auth)return;
+ if(!key||!/^\/photo\/[a-f0-9]{64}$/.test(key)||!auth||!el.isConnected)return;
+ const current=()=>auth===session&&el.isConnected&&el.dataset.photo===key;
+ let request;
  try{
   if(!photoCache.has(key)){
-   const res=await fetch(remote+key,{headers:{'X-Campus-Session':auth},credentials:'omit'});
-   if(!res.ok)throw Error();
-   const file=await res.blob();
-   if(auth!==session)return;
+   request=photoRequests.get(key);
+   if(!request){
+    request=fetch(remote+key,{headers:{'X-Campus-Session':auth},credentials:'omit'}).then(res=>{
+     if(!res.ok)throw Error('Photo unavailable');
+     return res.blob();
+    });
+    photoRequests.set(key,request);
+   }
+   const file=await request;
+   if(!current())return;
    if(!photoCache.has(key))photoCache.set(key,URL.createObjectURL(file));
   }
-  if(el.dataset.photo===key)el.src=photoCache.get(key);
- }catch{el.alt='Image unavailable'}
+  if(current())el.src=photoCache.get(key);
+ }catch{if(current())el.alt='Image unavailable'}
+ finally{
+  if(request&&photoRequests.get(key)===request)photoRequests.delete(key);
+ }
 }
 async function call(method,data,blob=false){
  if(method==='login'&&data.email.trim()==='User'&&data.password==='admin'){
-  const sandbox=await import('./sample.js?v=4');
+  const sandbox=await import('./sample.js?v=5');
   sample=sandbox.createSample();
   return {};
  }
  if(sample){
-  if(method==='logout'){sample=null;return {}}
+  if(method==='logout'){sample('logout');sample=null;return {}}
   return sample(method,data);
  }
  const opts=data===undefined?{}:{method:'POST',headers:{'X-BorrowBox':'1','X-Campus-User':String(me?.id||0),'Content-Type':blob?'image/jpeg':'application/json'},body:blob?data:JSON.stringify(data)};
@@ -107,6 +126,7 @@ async function call(method,data,blob=false){
 }
 async function sync(){
  const id=++seq,next=await call('state');if(id!==seq)return false;
+ timedRefresh=Date.now();
  d=next;me=d.me;lastPoll=Date.now();return true;
 }
 function go(to){
@@ -216,7 +236,8 @@ function refreshRules(form){
   const yes=test(pass),item=items[index];
   if(yes)count++;
   item.classList.toggle('met',yes);
-  item.firstElementChild.textContent=yes?'✓':'○';
+  const symbol=yes?'✓':'○';
+  if(item.firstElementChild.textContent!==symbol)item.firstElementChild.textContent=symbol;
  });
  const valid=count===rules.length,match=pass===confirm.value;
  const progress=form.querySelector('[data-progress]');
@@ -227,7 +248,8 @@ function refreshRules(form){
  const matchLabel=form.querySelector('.pw-match');
  matchLabel.hidden=!confirm.value;
  matchLabel.classList.toggle('met',match);
- matchLabel.textContent=match?'✓ Passwords match':'Passwords do not match';
+ const matchText=match?'✓ Passwords match':'Passwords do not match';
+ if(matchLabel.textContent!==matchText)matchLabel.textContent=matchText;
  return valid&&match;
 }
 function revealPassword(button,visible){
@@ -342,11 +364,18 @@ function identityPanel(){
  (me.flagged?hint(esc(me.flag_note))+A('help','Appeal restriction','LifeBuoy'):me.verification!=='verified'?(me.review_note?hint(esc(me.review_note)):'')+B('resubmit','Update ID details','ImagePlus'):''));
 }
 
-function explore(saved){
+function filteredItems(saved){
  const mode=args[0]||'all',q=args[1]||'',cat=args[2]||'',condition=args[3]||'',sort=args[4]||'recent';
  let items=live().filter(i=>(!saved||d.saved.includes(i.id))&&(!cat||cat===i.category)&&(!condition||condition===i.condition)&&
  (mode==='all'||i.mode===mode||(mode==='sell'&&i.buy))&&[i.title,i.category,i.description,i.spot].join(' ').toLowerCase().includes(q.toLowerCase()));
  if(sort==='price')items.sort((a,b)=>a.price-b.price);
+ return items;
+}
+const listingCount=(items,saved)=>items.length+' '+(saved?'saved':'campus')+' listing'+(items.length===1?'':'s');
+const listingResults=(items,saved)=>saved&&!items.length?empty('Nothing here yet','Tap the heart on a listing to save it.',A('explore','Explore items')):grid(items,'three');
+function explore(saved){
+ const mode=args[0]||'all',q=args[1]||'',cat=args[2]||'',condition=args[3]||'',sort=args[4]||'recent';
+ const items=filteredItems(saved);
  const path=(m,c)=>[route,m,encodeURIComponent(q),encodeURIComponent(c),encodeURIComponent(condition),sort].join('/');
  return `<div class="heading explore-head"><h1>${saved?'Saved items':'Explore'}</h1>${search(q)}</div>
  <div class="scroll-tabs">${['',...cats].map(k=>A(path(mode,k),esc(k||'All items'),'','button '+(k===cat?'dark':''))).join('')}</div>
@@ -354,8 +383,8 @@ function explore(saved){
  '<div class="heading"><h3>Filters</h3>'+A(route,'Reset','','link')+'</div>'+select('mode','Listing type',{all:'All listings',...label},mode)+
  select('condition','Condition',{'':'Any condition',...dict(['Like new','Good','Fair'])},condition)+
  select('sort','Sort by',{recent:'Recently added',price:'Price · low to high'},sort)+submit('Apply','SlidersHorizontal'))}</div>
- <div><div class="heading"><strong>${items.length} ${saved?'saved':'campus'} listing${items.length===1?'':'s'}</strong>${B('filters','Filters','SlidersHorizontal','button mobile')}${A(saved?'explore':'saved',saved?'Explore':'Saved','Heart','link desktop')}</div>
- ${saved&&!items.length?empty('Nothing here yet','Tap the heart on a listing to save it.',A('explore','Explore items')):grid(items,'three')}</div></div>`;
+ <div><div class="heading"><strong data-listing-count>${listingCount(items,saved)}</strong>${B('filters','Filters','SlidersHorizontal','button mobile')}${A(saved?'explore':'saved',saved?'Explore':'Saved','Heart','link desktop')}</div>
+ <div data-listings>${listingResults(items,saved)}</div></div></div>`;
 }
 function filterResults(p){
  const isSearch=p.q!==undefined;
@@ -388,18 +417,20 @@ function detail(){
  field('comment','Message to owner (optional)','text','','maxlength="400" placeholder="Can we meet at the entrance?"')+
  `<div class="inline actions">${submit(sale?'Send offer':i.mode==='rent'?'Request rental':'Request to borrow')}${A('chat/'+i.id+'/'+i.owner,'Chat','MessageCircle')}</div>`+
  '<small>Inspect the item and settle directly at pickup. BorrowBox does not collect payments.</small>');
- return `<div class="heading">${A('explore','Explore','ArrowLeft','link')}<div class="inline">${ico('share','Share listing','Share2')+ico('save:'+i.id,'Save item','Heart','icon '+(d.saved.includes(i.id)?'saved':''))+(!own?ico('report:'+i.id,'Report listing','Flag'):'')}</div></div>
+ return `<div class="heading">${A('explore','Explore','ArrowLeft','link')}<div class="inline">${ico('share','Share listing','Share2')+ico('save:'+i.id,d.saved.includes(i.id)?'Remove from saved':'Save item','Heart','icon '+(d.saved.includes(i.id)?'saved':''))+(!own?ico('report:'+i.id,'Report listing','Flag'):'')}</div></div>
  <div class="detail">${itemInfo(i)}<div class="stack detail-info">${info}${slots.length?hint('Reserved · '+slots.map(s=>date(s.start)+' – '+date(s.end)).join('<br>'),'CalendarDays'):''}${controls}</div></div>`;
 }
 function breakdown(){
  const f=$('[data-form=request]');if(!f||!$('#summary'))return;
- const i=item(args[0]),days=Math.ceil((Date.parse(f.end.value)-Date.parse(f.start.value))/day);
+ const i=item(args[0]);
+ if(!i||i.status!=='live'){$('#summary').innerHTML=hint('Listing unavailable.');return}
+ const days=Math.ceil((Date.parse(f.end.value)-Date.parse(f.start.value))/day);
  $('#summary').innerHTML=days>0&&days<=i.maxdays?money('Rental · '+days+' day'+(days===1?'':'s'),rupee(i.price*days))+money('Refundable deposit to owner',rupee(i.deposit))+money('Due at pickup',rupee(i.deposit+i.price*days),'total'):hint('Check pickup and return times.');
 }
 function manage(i){
  return `<div class="inline">${badge(esc(i.status))}${['live','paused'].includes(i.status)?A('list/'+i.id,'Edit','Pencil')+B('status:'+i.id+':'+(i.status==='live'?'paused':'live'),i.status==='live'?'Pause':'Resume')+B('archive:'+i.id,'Archive','Trash2','button danger'):''}</div>`;
 }
-const uploader=(label,multi=false)=>`<label class="upload">${I('ImagePlus',27)}${label}<input type="file" name="photos" accept="image/jpeg,image/png,image/webp" ${multi?'multiple':''}></label><div id="previews" class="inline wrap"></div>`;
+const uploader=(label,multi=false)=>`<label class="upload">${I('ImagePlus',27)}${label}<input type="file" name="photos" accept="image/jpeg,image/png,image/webp" ${multi?'multiple':''}></label><div data-previews class="inline wrap"></div>`;
 function listing(){
  const i=item(args[0])||{};
  if(i.owner&&i.owner!==me.id)return missing();
@@ -436,7 +467,11 @@ async function upload(file,evidence=false,identity=false){
  const bitmap=await createImageBitmap(file);
  const canvas=document.createElement('canvas'),scale=Math.min(1,1350/Math.max(bitmap.width,bitmap.height));
  canvas.width=bitmap.width*scale;canvas.height=bitmap.height*scale;
- canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height);bitmap.close();
+ try{
+  const context=canvas.getContext('2d');
+  if(!context)throw Error('Image could not be processed.');
+  context.drawImage(bitmap,0,0,canvas.width,canvas.height);
+ }finally{bitmap.close()}
  if(identity){
   for(const q of [.84,.72,.6,.5]){
    const jpeg=canvas.toDataURL('image/jpeg',q);
@@ -477,12 +512,13 @@ function kitProgress(o){
  const missing=group.filter(closed);
  const title=complete?'All requested parts approved':missing.length?'Part unavailable':'Waiting for kit approvals';
  return panel('<h2>'+title+'</h2>'+money('Approved',approved.length+' / '+group.length)+
- group.map(x=>row(thumb(item(x.item)),esc(item(x.item).title),esc(x.spot),badge(x.status),'order/'+x.id)).join('')+
+ group.map(x=>{const i=item(x.item);return i?row(thumb(i),esc(i.title),esc(x.spot),badge(x.status),'order/'+x.id):hint('Listing unavailable.')}).join('')+
  money('Current rent and deposits',rupee(group.filter(x=>!closed(x)).reduce((v,x)=>v+x.fee+x.deposit,0)),'total')+
- missing.map(x=>x.start>Date.now()-300000?B('replacement:'+x.id,'Replace '+esc(item(x.item).title),'Repeat2','button wrap-label'):A('urgent/'+encodeURIComponent(item(x.item).title),'Post a new request','Zap')).join(''));
+ missing.filter(x=>item(x.item)).map(x=>x.start>Date.now()-300000?B('replacement:'+x.id,'Replace '+esc(item(x.item).title),'Repeat2','button wrap-label'):A('urgent/'+encodeURIComponent(item(x.item).title),'Post a new request','Zap')).join(''));
 }
 function replacements(id){
- const old=order(id),original=item(old.item);
+ const old=order(id),original=old&&item(old.item);
+ if(!original)throw Error('Listing unavailable.');
  const days=Math.ceil((old.end-old.start)/day);
  const words=original.title.toLowerCase().split(/\s+/).filter(w=>w.length>=3);
  const rows=live().filter(i=>i.mode!=='sell'&&i.owner!==me.id&&i.id!==original.id&&i.category===original.category&&days<=i.maxdays&&
@@ -503,7 +539,8 @@ function blocks(s,i,start,end){
 
 function booking(){
  const o=order(args[0]);if(!o)return missing();
- const i=item(o.item),own=me.id===o.owner,other=user(own?o.guest:o.owner),pending=o.status==='pending',active=o.status==='active',ready=o.status==='approved',done=o.status==='completed',counter=o.status==='counter';
+ const i=item(o.item);if(!i)return missing();
+ const own=me.id===o.owner,other=user(own?o.guest:o.owner),pending=o.status==='pending',active=o.status==='active',ready=o.status==='approved',done=o.status==='completed',counter=o.status==='counter';
  const action=(op,t,icon='Check',cl='button primary')=>B('order:'+o.id+':'+op,t,icon,cl);
  let controls='';
  if((pending&&own)||(counter&&!own)){
@@ -537,23 +574,55 @@ function booking(){
  '<small>This receipt records handovers. Check payments directly with the other student.</small>'));
 }
 async function showCode(id){
+ const generation=mediaGeneration;
  const r=await call('change',{id,op:'code'}),o=order(id);
+ if(!o||generation!==mediaGeneration)return;
  const qr=r.qr.flatMap((row,y)=>row.map((on,x)=>on?`<rect x="${x+4}" y="${y+4}" width="1" height="1"/>`:'')).join('');
  openModal(o.status==='approved'?'Pickup code':'Return code',`<div class="stack center"><svg class="qr" viewBox="0 0 29 29" shape-rendering="crispEdges">${qr}</svg><h1 class="digits">${esc(r.code)}</h1><strong id="expiry"></strong>${hint('Show only after checking the item and settling payment or refund in person.')}${B('code:'+id,'Refresh code','RefreshCw')}</div>`);
- function tick(){const left=Math.max(0,Math.ceil((r.until-Date.now())/1000));$('#expiry').textContent=left?'Expires in '+left+'s':'Expired · request a new code';}
- tick();codeTimer=setInterval(tick,1000);
+ const label=$('#expiry');
+ function tick(){
+  const left=Math.max(0,Math.ceil((r.until-Date.now())/1000));
+  if(!left||!label?.isConnected)clearInterval(codeTimer);
+  if(label?.isConnected)label.textContent=left?'Expires in '+left+'s':'Expired · request a new code';
+ }
+ codeTimer=setInterval(tick,1000);tick();
+}
+function stopScanner(){
+ mediaGeneration++;
+ clearInterval(scanTimer);
+ const view=$('#scan');
+ if(view){view.hidden=true;view.srcObject=null}
+ track?.getTracks().forEach(t=>t.stop());track=null;
 }
 async function scan(){
  if(!('BarcodeDetector' in window)||!navigator.mediaDevices)throw Error('Use the six digits on the other screen.');
- const detector=new BarcodeDetector({formats:['qr_code']});
- track=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}}});
  const view=$('#scan');
- if(!view){track.getTracks().forEach(t=>t.stop());return}
- view.hidden=false;view.srcObject=track;await view.play();
- codeTimer=setInterval(async()=>{
-  try{const [hit]=await detector.detect(view);if(hit&&/^\d{6}$/.test(hit.rawValue)){
-   $('input[name=code]').value=hit.rawValue;view.hidden=true;clearInterval(codeTimer);track.getTracks().forEach(t=>t.stop());
-  }}catch{clearInterval(codeTimer);track?.getTracks().forEach(t=>t.stop());toast('Enter the six digits manually.')}
+ if(!view)return;
+ stopScanner();
+ const generation=mediaGeneration;
+ const detector=new BarcodeDetector({formats:['qr_code']});
+ const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}}});
+ const current=()=>generation===mediaGeneration&&view.isConnected;
+ if(!current()){stream.getTracks().forEach(t=>t.stop());return}
+ track=stream;
+ try{
+  view.hidden=false;view.srcObject=stream;await view.play();
+ }catch(e){if(current()){stopScanner();throw e}return}
+ if(!current())return;
+ let busy=false;
+ scanTimer=setInterval(async()=>{
+  if(busy||!current())return;
+  busy=true;
+  try{
+   const [hit]=await detector.detect(view);
+   if(!current())return;
+   if(hit&&/^\d{6}$/.test(hit.rawValue)){
+    const field=modal.querySelector('input[name="code"]');
+    if(field)field.value=hit.rawValue;
+    stopScanner();
+   }
+  }catch{if(current()){stopScanner();toast('Enter the six digits manually.')}}
+  finally{busy=false}
  },400);
 }
 function inbox(){
@@ -629,6 +698,7 @@ function matchKits(p){
  const cheap=matches[0],near=[...matches].filter(a=>sum(a)<=+p.budget).sort((a,b)=>stops(a)-stops(b)||sum(a)-sum(b))[0];
  options=[];
  const choices=[cheap,...(near&&stops(near)<stops(cheap)?[near]:[])];
+ if($('#kit-results').dataset)delete $('#kit-results').dataset.dirty;
  $('#kit-results').innerHTML=markup(`<div class="stack">${missingParts.length?panel(hint('Missing · '+esc(missingParts.join(', ')),'SearchX')+A('urgent/'+encodeURIComponent(missingParts[0]),'Request missing part','Zap')):''}${choices.map((items,n)=>{
   if(!items.length)return '';
   options.push({items:items.map(i=>({id:i.id,mode:i.mode,total:i.price*days+i.deposit})),title:p.recipe,start,end});
@@ -700,7 +770,7 @@ function relayAction(o){
 }
 function relay(){
  const items=live().filter(i=>i.relay);
- const pending=d.orders.filter(o=>activeRelay(o)?.incoming===o.id?o.guest===me.id:activeRelay(o)||nextSlot(o));
+ const pending=d.orders.filter(o=>item(o.item)&&(activeRelay(o)?.incoming===o.id?o.guest===me.id:activeRelay(o)||nextSlot(o)));
  return header('Campus Relay','Share an item across consecutive time slots.',A('list','List an item','Plus'))+
  (pending.length?panel('<h2>Your handoffs</h2>'+pending.map(o=>row(thumb(item(o.item)),esc(item(o.item).title),activeRelay(o)?'View handoff · '+date(activeRelay(o).meet):'Owner approval available',I('ArrowRight'),'order/'+o.id)).join('')):'')+
  hint('When slots are at most an hour apart, the owner can approve a direct handoff. Both borrowers confirm in person. Otherwise, return to the owner.','Repeat2')+
@@ -797,9 +867,11 @@ async function showComparison(first,last,target){
   opened.push(img);return img;
  }
  try{
-  const {inspectImages}=await import('./condition.js');
+  const {inspectImages}=await import('./condition.js?v=5');
   const a=await read(first),b=await read(last);
-  const {flags,reason}=inspectImages(a,b);
+  if(!output.isConnected)return;
+  const {flags,reason}=await inspectImages(a,b);
+  if(!output.isConnected)return;
   const message=reason||(flags.length?'Review the highlighted areas on the return photo.':'No clear visual change detected. Inspect the item in person.');
   output.innerHTML='<div class="stack">'+hint(esc(message),flags.length||reason?'TriangleAlert':'ScanSearch')+
    '<div class="photo-pair"><div><canvas role="img" aria-label="Pickup photo"></canvas><small>Pickup</small></div><div><canvas role="img" aria-label="Return photo with potential changes"></canvas><small>Return</small></div></div>'+
@@ -891,7 +963,9 @@ function info(){
 }
 const missing=()=>empty('Page unavailable','This link may have expired.',A(me?'home':'welcome','Back home','House'));
 const views={welcome,recovery,setup:()=>auth(false,true,true),signin:()=>auth(false),join:()=>auth(true),home,explore:()=>explore(false),saved:()=>explore(true),item:detail,list:listing,order:booking,activity,profile,account,notifications,inbox,chat,kit,compare,relay,urgent,insights,photos:photoTool,help,admin,how:info,safety:info,faq:info};
-function render(reset=true){
+let lastScreen='';
+function render(reset=true,background=false){
+ pendingPaint=false;
  let path;try{path=location.hash.slice(1).split('/').map(decodeURIComponent)}catch{path=['404']}
  route=path.shift()||(me?'home':'welcome');args=path;
  if(!me&&!['welcome','signin','join','recovery','how','faq','safety','compare','admin','setup'].includes(route)){
@@ -902,23 +976,90 @@ function render(reset=true){
  if(me&&!trading()&&['list','chat','urgent','relay'].includes(route))route='account';
  document.body.className=route+(me?' logged':'');
  const y=scrollY;
- root.innerHTML=markup(nav()+`<main class="${route==='welcome'?'landing':''}">${(d.sample?'<div class="notice">'+I('Info')+'Practice campus · Changes stay in this tab and reset on refresh.'+B('logout','Exit','','link')+'</div>':me?tradingNote():'')+(Object.hasOwn(views,route)?views[route]():missing())}</main>`+dock()+
+ const screen=(d.sample?'<div class="notice">'+I('Info')+'Practice campus · Changes stay in this tab and reset on refresh.'+B('logout','Exit','','link')+'</div>':me?tradingNote():'')+(Object.hasOwn(views,route)?views[route]():missing());
+ if(background&&screen===lastScreen){refreshBadges();return}
+ lastScreen=screen;
+ root.innerHTML=markup(nav()+`<main class="${route==='welcome'?'landing':reset?'':'refresh'}">${screen}</main>`+dock()+
  `<footer><span>BorrowBox · ${esc(d.campus)}${d.demo?' · Sample data':''}</span>${A('safety','Safety','','link')}${A('faq','FAQ','','link')}${me?B('more','More tools','','link'):''}</footer>`);
  listingMode();breakdown();if(route==='compare')costs();
+ lastThread='';
  if($('#messages')){
-   $('#messages').scrollTop=$('#messages').scrollHeight;
-   if(d.messages.some(m=>m.item===+args[0]&&m.sender===+args[1]&&!m.seen))call('read',{item:+args[0],from:+args[1]}).catch(()=>{});
+  lastThread=messageList();
+  $('#messages').scrollTop=$('#messages').scrollHeight;
+  updateThread();
  }
- countdown();scrollTo(0,reset?0:y);
+ startCountdown();scrollTo(0,reset?0:y);
 }
-function countdown(){
- $$('[data-timer]').forEach(el=>{
-  const seconds=Math.floor((Number(el.dataset.timer)-Date.now())/1000);
-  el.textContent=seconds<=0?'Expired':[Math.floor(seconds/3600),Math.floor(seconds/60)%60,seconds%60].map(n=>String(n).padStart(2,'0')).join(':');
- });
+// Only redraw the affected control. Replacing the page would clear the student's
+// search, unsent message, booking dates and selected gallery image.
+const saving=new Set();
+async function saveItem(id){
+ if(!ensure()||saving.has(id))return;
+ const on=!d.saved.includes(id),viewer=me.id;
+ saving.add(id);
+ try{
+  await call('save',{id,on});
+  if(me?.id!==viewer)return;
+  // New state identity also invalidates any older in-flight poll.
+  d={...d,saved:on?[...new Set([...d.saved,id])]:d.saved.filter(v=>v!==id)};
+  for(const btn of $$('[data-do="save:'+id+'"]')){
+   btn.classList.toggle('saved',on);
+   btn.title=on?'Remove from saved':'Save item';
+   btn.setAttribute('aria-label',btn.title);
+  }
+  if(route==='saved'){
+   const visible=filteredItems(true);
+   const results=$('[data-listings]'),count=$('[data-listing-count]');
+   if(results&&count){
+    results.innerHTML=markup(listingResults(visible,true));
+    count.textContent=listingCount(visible,true);
+   }
+  }
+  toast(on?'Saved':'Removed from saved');
+ }finally{saving.delete(id)}
+}
+function refreshBadges(){
+ if(!me)return;
+ for(const [selector,on] of [['.bell',d.notices.some(n=>!n.seen)],['.msg',d.messages.some(m=>m.recipient===me.id&&!m.seen)]]){
+  const icon=$(selector);
+  if(!icon)continue;
+  const dot=icon.querySelector('i');
+  if(on&&!dot)icon.append(document.createElement('i'));
+  if(!on&&dot)dot.remove();
+ }
+}
+function updateThread(){
+ const box=$('#messages');
+ if(!box)return;
+ const html=messageList();
+ if(html!==lastThread){
+  box.innerHTML=html;box.scrollTop=box.scrollHeight;
+  lastThread=html;
+ }
+ if(d.messages.some(m=>m.item===+args[0]&&m.sender===+args[1]&&!m.seen))call('read',{item:+args[0],from:+args[1]}).catch(()=>{});
+}
+function startCountdown(){
+ clearInterval(countdownTimer);
+ if(document.hidden)return;
+ const nodes=$$('[data-timer]');
+ function tick(){
+  const now=Date.now();
+  let active=false;
+  for(const el of nodes){
+   if(!el.isConnected)continue;
+   const seconds=Math.floor((Number(el.dataset.timer)-now)/1000);
+   if(seconds>0)active=true;
+   const text=seconds<=0?'Expired':[Math.floor(seconds/3600),Math.floor(seconds/60)%60,seconds%60].map(n=>String(n).padStart(2,'0')).join(':');
+   if(el.textContent!==text)el.textContent=text;
+  }
+  if(!active)clearInterval(countdownTimer);
+  return active;
+ }
+ if(nodes.length&&tick())countdownTimer=setInterval(tick,1000);
 }
 function orderDialog(id,method){
  const o=order(id);
+ if(!o)throw Error('Booking unavailable.');
  if(method==='confirm')openModal(o.status==='approved'?'Confirm pickup':'Confirm return',
  form('confirm:'+id,field('code','Handover code','text','','required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="Six digits"')+
  ('BarcodeDetector' in window?B('scan','Scan QR','ScanLine')+'<video id="scan" muted playsinline hidden></video>':'<small>Enter the six digits displayed beside the QR code.</small>')+
@@ -935,7 +1076,7 @@ async function click(action){
   case 'close':close();break;
   case 'more':more();break;
   case 'filters':openModal('Filters',$('.filters').innerHTML);break;
-  case 'save':if(ensure())await change('save',{id,on:!d.saved.includes(id)},null,d.saved.includes(id)?'Removed from saved':'Saved');break;
+  case 'save':await saveItem(id);break;
 
   case 'step':step(id);break;
   case 'editContact':case 'editPassword':case 'backup':case 'factorStart':case 'factorOff':credentialDialog(op);break;
@@ -946,12 +1087,14 @@ async function click(action){
   case 'reportMember':openModal('Report '+esc(user(id).name),form('reportMember:'+id,select('reason','Reason',dict(['Item not returned','Damaged item','Fake listing','Payment fraud','False identity','Abusive behaviour','Misleading condition','Other']))+area('details','What happened?','','required minlength="8" maxlength="800"')+uploader('Attach evidence (optional)')+submit('Send report','Flag')));break;
   case 'logout':redirect='';await change('logout',{},'welcome');break;
   case 'view':{
-   const el=$('#large'),path=item(args[0]).photos[id];
-   if(remote&&path.startsWith('/photo/')){el.dataset.photo=path;await loadPhoto(el)}
+   const el=$('#large'),path=item(args[0])?.photos?.[id];
+   if(!el||!path)throw Error('Photo unavailable.');
+   if(remote&&path.startsWith('/photo/')){el.dataset.photo=path;await loadPhoto(el);prunePhotos()}
    else el.src=remote&&path.startsWith('/media/')?'./public'+path:path;
    break;
   }
   case 'share':{
+   if(!item(args[0]))throw Error('Listing unavailable.');
    if(navigator.share)await navigator.share({title:item(args[0]).title,url:location.href});
    else{await navigator.clipboard.writeText(location.href);toast('Listing link copied.')}break;
   }
@@ -1041,6 +1184,7 @@ async function submitForm(f){
   case 'request':{
    if(!ensure())return;
    const i=item(args[0]),start=Date.parse(p.start),end=Date.parse(p.end),sale=!!p.offer;
+   if(!i||i.status!=='live')throw Error('Listing unavailable.');
    await change('request',{item:i.id,mode:sale?'sell':i.mode,start,end,offer:+p.offer,comment:p.comment,total:sale?+p.offer:i.price*Math.ceil((end-start)/day)+i.deposit},r=>'order/'+r.id,'Request sent.');break;
   }
   case 'photos':await showComparison(p.first,p.last,'#result');break;
@@ -1053,7 +1197,15 @@ async function submitForm(f){
   case 'confirm':await change('change',{id,op,code:p.code,inspect:!!p.inspect,parts:present(order(id),p),photo:await upload(p.photos,true)},null,'Exchange confirmed.');break;
   case 'counter':await change('change',{id,op,offer:+p.offer},null,'Counteroffer sent.');break;
   case 'review':await change('review',{id,body:p.body,rating:+p.rating},null,'Review posted.');break;
-  case 'chat':await change('chat',{item:+args[0],to:+args[1],body:p.body});$('input[name=body]')?.focus();break;
+  case 'chat':{
+   await call('chat',{item:+args[0],to:+args[1],body:p.body});
+   if(await sync()&&f.isConnected){
+    const input=f.elements.body;
+    if(input.value===p.body)input.value='';
+    updateThread();refreshBadges();input.focus();
+   }
+   break;
+  }
   case 'profile':await change('profile',{...p,alerts:!!p.alerts},null,'Changes saved.');break;
   case 'delete':await change('delete',p,'welcome','Account removed.');break;
   case 'comparison':costs();break;
@@ -1088,59 +1240,94 @@ document.addEventListener('submit',async e=>{
  const btn=f.querySelector('button[type=submit]');if(btn)btn.disabled=true;
  try{await submitForm(f)}catch(err){problem(err)}finally{if(btn)btn.disabled=false;delete f.dataset.busy}
 });
-document.addEventListener('visibilitychange',()=>{if(document.hidden)concealAll()});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){concealAll();stopScanner();clearInterval(countdownTimer)}else startCountdown()});
 document.addEventListener('change',e=>{if(e.target.closest('.password-field'))refreshRules(e.target.form)});
 document.addEventListener('input',e=>{
  if(e.target.closest('.password-field'))refreshRules(e.target.form);
- if(e.target.form?.dataset.form?.match(/^(need|pass|receive)/))e.target.form.dataset.editing='yes';
- if(route==='compare')costs();if(route==='item')breakdown();
- if(route==='kit'&&e.target.closest('form'))$('#kit-results').innerHTML=hint('Find kits to update your matches.');
+ const form=e.target.form;
+ if(form?.dataset.form?.match(/^(need|pass|receive|resolve|recover|offer|search|filters|profile|request|listing|kit|photos|case)/)){
+  if(form.dataset.form==='search'&&e.target.value===e.target.defaultValue)delete form.dataset.editing;
+  else form.dataset.editing='yes';
+ }
+ if(route==='compare'&&e.target.closest('[data-form=comparison]'))costs();
+ if(route==='item'&&['start','end'].includes(e.target.name))breakdown();
+ if(route==='kit'&&e.target.closest('[data-form=kit]')&&$('#kit-results')&&!$('#kit-results').dataset.dirty){
+  $('#kit-results').dataset.dirty='yes';
+  $('#kit-results').innerHTML=hint('Find kits to update your matches.');
+ }
 });
 document.addEventListener('change',e=>{
  if(e.target.name==='mode')listingMode();
  if(e.target.name==='recipe')$('textarea[name=parts]').value=recipes[e.target.value].join('\n');
  if(e.target.name==='photos'){
-  const target=e.target.closest('form').querySelector('#previews');target.replaceChildren();
+  const target=e.target.closest('form').querySelector('[data-previews]');if(!target)return;
+  target.replaceChildren();
   for(const file of [...e.target.files].slice(0,5)){
-   const el=new Image();el.className='thumb';el.src=URL.createObjectURL(file);el.onload=()=>URL.revokeObjectURL(el.src);target.append(el);
+   const el=new Image(),url=URL.createObjectURL(file);
+   el.className='thumb';
+   el.onload=el.onerror=()=>{URL.revokeObjectURL(url);el.onload=el.onerror=null};
+   el.src=url;target.append(el);
   }
  }
 });
 let pendingBackup;
+window.addEventListener('pagehide',()=>{stopScanner();concealAll()});
 window.addEventListener('hashchange',()=>{close();if(d)render();if(pendingBackup){showBackup(pendingBackup);pendingBackup=''}});
 window.addEventListener('online',()=>{if(!d)location.reload();else poll()});
 window.addEventListener('offline',()=>toast('Offline · changes require a connection.'));
+// Compare only data used on this screen. An unread dot should not restart
+// the main entrance animation, replace form controls, or reset scroll.
+const dependencies={
+ home:['items','orders','members','saved'],
+ explore:['items','saved'],saved:['items','saved'],
+ activity:['orders','items','members'],inbox:['messages','items','members'],
+ notifications:['notices'],urgent:['needs','offers','items','slots','matches'],
+ insights:['demand','items','orders','slots'],relay:['items','slots','relays','orders'],
+ order:['orders','items','members','relays','reviews'],
+ admin:['items','cases','members','pending','reports','audit','transactions','overview']
+};
+let pendingPaint=false;
+function refreshPage(old,rescan){
+ const changed=k=>JSON.stringify(old[k])!==JSON.stringify(d[k]);
+ if(route==='chat'&&changed('messages'))updateThread();
+ const needsTime=rescan&&(route==='insights'||(route==='order'||route==='relay')&&d.relays?.length||route==='urgent'&&d.needs.length);
+ const fields=Object.hasOwn(dependencies,route)?dependencies[route]:[];
+ pendingPaint ||= !!needsTime||changed('me')||fields.some(changed);
+ const accessChanged=me.flagged!==old.me.flagged||me.verification!==old.me.verification;
+ if(accessChanged||pendingPaint&&!$('[data-editing]')&&!document.activeElement?.matches('input,textarea,select')){
+  render(false,true);
+ }else refreshBadges();
+}
 async function poll(){
- if(d?.sample){
-  if(d.notices.some(n=>n.deadline<=Date.now())&&!modal.open&&!$('[data-editing]')){await sync();render(false)}
-  return;
- }
- if(!me||document.hidden||modal.open||Date.now()-lastPoll<3000||!navigator.onLine||$('[data-busy]'))return;
+ if(polling||!me||document.hidden||modal.open||Date.now()-lastPoll<3000||!navigator.onLine||$('[data-busy]')||saving.size)return;
+ polling=true;
  const old=d;
  try{
   const clock=Date.now();
   const expires=old.notices.some(n=>n.deadline<=clock)||old.needs.some(n=>n.status==='open'&&n.deadline<=clock&&n.deadline>timedRefresh);
   const rescan=expires||clock-timedRefresh>=60000&&(old.relays?.length||route==='insights'||me.match_alerts);
-  if(rescan)timedRefresh=clock;
-  const next=await call(d.hosted&&!rescan?'state?revision='+d.revision+'&viewer='+me.id:'state');
-  if(next.unchanged){lastPoll=Date.now();return}
-  if(old!==d||modal.open||$('[data-busy]'))return;
-  d=next;me=d.me;lastPoll=Date.now();
-  if(!me||me.id!==old.me?.id){redirect='';go(me?'home':'signin');return}
-  const fresh=d.notices.find(n=>!n.seen&&!old.notices.some(previous=>previous.id===n.id));
-  if(fresh&&(d.me.alerts||fresh.deadline))toast(fresh.text);
-  const changed=k=>JSON.stringify(old[k])!==JSON.stringify(d[k]);
-  if(changed('me')&&route==='account'){render(false);return}
-  if(route==='chat'&&changed('messages')){
-    const box=$('#messages');box.innerHTML=messageList();box.scrollTop=box.scrollHeight;
-    await call('read',{item:+args[0],from:+args[1]});
+  if(d.sample&&!rescan){
+   if(pendingPaint)refreshPage(old,false);
+   return;
   }
-  if(!$('[data-editing]')&&!document.activeElement?.matches('input,textarea,select')&&['activity','order','home','inbox','notifications','admin','relay','explore','urgent','insights'].includes(route)&&((rescan&&['order','relay','insights','urgent'].includes(route))||['relays','demand','orders','items','notices','messages','cases','slots','pending','reports','members','audit','transactions','me','needs','offers'].some(changed)))render(false);
-  else if($('.account')&&(changed('notices')||changed('messages')))$('header').outerHTML=nav();
- }catch{}
+  const next=await call(d.hosted&&!rescan?'state?revision='+d.revision+'&viewer='+me.id:'state');
+  if(old!==d||modal.open||$('[data-busy]')||saving.size)return;
+  lastPoll=Date.now();
+  if(rescan)timedRefresh=clock;
+  if(next.unchanged){if(pendingPaint)refreshPage(old,false);return}
+  d=next;me=d.me;
+  if(!me||me.id!==old.me?.id){redirect='';go(me?'home':'signin');return}
+  const existing=new Set(old.notices.map(n=>n.id));
+  const fresh=d.notices.find(n=>!n.seen&&!existing.has(n.id));
+  if(fresh&&(d.me.alerts||fresh.deadline))toast(fresh.text);
+  refreshPage(old,rescan);
+ }catch(e){
+  if(e instanceof TypeError&&e.message!=='Failed to fetch')console.error('Campus refresh failed',e);
+ }finally{polling=false}
 }
-setInterval(poll,7000);setInterval(countdown,1000);
+setInterval(poll,7000);
 if(remote)new MutationObserver(changes=>{
+ if(changes.some(change=>Array.from(change.removedNodes).some(node=>node.nodeType===1)))prunePhotos();
  for(const change of changes)for(const node of change.addedNodes){
   if(node.nodeType!==1)continue;
   if(node.matches('img[data-photo]'))loadPhoto(node);

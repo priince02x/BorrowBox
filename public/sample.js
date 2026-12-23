@@ -17,7 +17,7 @@ const inventory=[
 ];
 
 export function createSample(){
- const now=Date.now();
+ const now=Date.now(),objectURLs=new Set();
  const members=['User','Riya','Kabir'].map((name,i)=>({name,id:i+1,admin:0,joined:now,verification:'verified',completed:i*5,returns:i*2,ontime:i*2,about:'Student · Practice campus',branch:'Computer Science',grad:2029}));
  const data={campus:'Practice campus',demo:true,sample:true,hosted:true,me:{...members[0],email:'user@example.test',alerts:true},members,
   items:inventory.map(([pic,title,category,mode,price,deposit,spot,owner,description,buy=0],i)=>({
@@ -50,8 +50,9 @@ export function createSample(){
  };
  const request=(b,kit='')=>{
   const i=data.items.find(i=>i.id===b.item),id=data.orders.length+1;
+  if(!i)throw Error('Listing unavailable.');
   const fee=b.mode==='sell'?b.offer:i.price*Math.ceil((b.end-b.start)/86400000);
-  if(!i||!Number.isFinite(fee)||b.start<Date.now()-300000||fee<0)throw Error('Check pickup time and price.');
+  if(!Number.isFinite(fee)||b.start<Date.now()-300000||fee<0)throw Error('Check pickup time and price.');
   data.orders.unshift({...b,owner:i.owner,id,kit,guest:1,spot:i.spot,status:'pending',created:Date.now(),updated:Date.now(),fee,deposit:b.mode==='sell'?0:i.deposit,end:b.end||b.start+3600000});
   return {id};
  };
@@ -78,9 +79,16 @@ export function createSample(){
    case 'chat':data.messages.push({id:data.messages.length+1,item:b.item,sender:1,recipient:b.to,body:b.body,created:Date.now(),seen:1});break;
    case 'need':data.needs.unshift({...b,id:data.needs.length+1,user:1,status:'open',created:Date.now()});break;
    case 'close':data.needs.find(n=>n.id===b.id).status='closed';break;
-   case 'photo':return {url:URL.createObjectURL(b)};
+   case 'logout':
+    for(const url of objectURLs)URL.revokeObjectURL(url);
+    objectURLs.clear();break;
+   case 'photo':{
+    const url=URL.createObjectURL(b);objectURLs.add(url);return {url};
+   }
    case 'item':{
     const id=b.id||data.items.length+1;
+    const old=data.items.find(i=>i.id===id);
+    for(const url of old?.photos||[])if(!b.photos.includes(url)&&objectURLs.delete(url))URL.revokeObjectURL(url);
     data.items=data.items.filter(i=>i.id!==id);
     data.items.unshift({...b,id,owner:1,created:Date.now(),status:'live'});
     return {id};
